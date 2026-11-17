@@ -343,6 +343,14 @@ const api = {
     return true;
   },
 
+  // 保存しなかったアップロードの実体を消す(メンバーも可)。どこからも参照されていないファイルだけをサーバーが消す。
+  // 消したら true、参照されていたので消さなかったら false(どちらも成功)。
+  async discardUpload(driveId) {
+    const res = await this._post({ action: 'discardUpload', token: this.getToken(), driveId });
+    if (!res.success) throw new Error(res.error || 'discard upload failed');
+    return !!res.deleted;
+  },
+
   // 削除。ガイド以外はゴミ箱へ入る(メンバーも可)。ゴミ箱の ID(trashId)を返す(元に戻すのに使う)。ガイドは true。
   async delete(resource, id) {
     const res = await this._post({

@@ -450,7 +450,7 @@ function gdEditorTools(depth) {
         uploader: {
           uploadByFile: async file => {
             try { const r = await gdUploadForEditor(file); return { success: 1, file: { url: r.url } }; }
-            catch (e) { toast(e.message || 'アップロードできませんでした', 'error'); return { success: 0 }; }
+            catch (e) { toast(humanizeApiError(e) || 'アップロードできませんでした', 'error'); return { success: 0 }; }
           },
           uploadByUrl: async url => ({ success: /^https:\/\//i.test(url) ? 1 : 0, file: { url } }),
         }
@@ -462,7 +462,7 @@ function gdEditorTools(depth) {
     pageLink: { class: B.PageLink, config: { getPages: () => gdPages } },
     file: {
       class: B.FileBlock,
-      config: { upload: gdUploadForEditor, onError: e => toast((e && e.message) || 'アップロードできませんでした', 'error') }
+      config: { upload: gdUploadForEditor, onError: e => toast(humanizeApiError(e) || 'アップロードできませんでした', 'error') }
     },
     marker: Marker,
     inlineCode: InlineCode,
@@ -826,7 +826,7 @@ async function gdSaveRun(force) {
     gdRenderTree();
   } catch (e) {
     if (!stillHere()) {
-      toast('「' + (title || '無題') + '」を保存できませんでした: ' + (e && e.message ? e.message : e), 'error', 6000);
+      toast('「' + (title || '無題') + '」を保存できませんでした: ' + humanizeApiError(e), 'error', 6000);
       return;
     }
     gdDirty = true;
@@ -935,7 +935,7 @@ async function gdSaveOrder(changes) {
     gdSetStatus('順番を保存しました');
   } catch (e) {
     changes.forEach(c => { const p = gdById(c.id); if (p) p.SortOrder = c.old; });
-    toast(e && e.message === 'conflict' ? '他の人が先に更新したため、並べ替えできませんでした。最新を読み込みます' : '並べ替えを保存できませんでした: ' + (e && e.message ? e.message : e), 'error', 4500);
+    toast(e && e.message === 'conflict' ? '他の人が先に更新したため、並べ替えできませんでした。最新を読み込みます' : '並べ替えを保存できませんでした: ' + humanizeApiError(e), 'error', 4500);
     await refreshData();                       // 一部だけ保存できていることもあるので、サーバーの状態に合わせる(入力中でなければページも描き直す)
     gdRenderTree();
     gdRenderHomeList();
@@ -1016,7 +1016,7 @@ async function gdSetPageMeta(patch) {
     gdSetStatus('保存しました');
   } catch (e) {
     if (e && e.message === 'conflict') gdShowConflict();
-    else toast('保存できませんでした: ' + (e && e.message ? e.message : e), 'error');
+    else toast('保存できませんでした: ' + humanizeApiError(e), 'error');
   }
 }
 

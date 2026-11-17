@@ -1277,7 +1277,7 @@ function buildEventFromWizard(time) {
     if (item.KyokaNotRequired) item.AdminKyoka = ''; else if (kyoka !== null) item.AdminKyoka = kyoka;
     if (item.HoukokuNotRequired) item.AdminHoukoku = ''; else if (houkoku !== null) item.AdminHoukoku = houkoku;
 
-    const dl = calculateDeadlines(item.Date);
+    const dl = calculateDeadlines(item.Date, item.DateEnd);
     item.KyokaDeadline = item.KyokaNotRequired ? '' : dl.kyoka;
     item.HoukokuDeadline = item.HoukokuNotRequired ? '' : dl.houkoku;
     return item;
@@ -1454,7 +1454,8 @@ function updateDeadlines(dateInput) {
     const newDate = dateInput.value;
     const cat = (tempNewEvent && tempNewEvent.Category) || 'normal';
     const isMeeting = isMeetingCategory(cat);
-    const calc = isMeeting ? { kyoka: '', houkoku: '' } : calculateDeadlines(newDate);
+    const endInput = document.getElementById('wz-ev-date-end');
+    const calc = isMeeting ? { kyoka: '', houkoku: '' } : calculateDeadlines(newDate, endInput ? endInput.value : '');
     const kyokaPast = !!calc.kyoka && calc.kyoka < todayISO();
 
     // 編集ウィザード（Step 4 の期限表示）
@@ -1501,12 +1502,13 @@ function warnKyokaOverdue(ev) {
     }
 }
 
-function calculateDeadlines(dateStr) {
+// 許可願はイベントの開始日から、報告書は終了日(複数日のイベントのとき。無ければ開始日)から数える
+function calculateDeadlines(dateStr, dateEndStr) {
     if (!dateStr) return { kyoka: '', houkoku: '' };
 
     const rules = CONFIG.DEADLINE_RULES;
     return {
-        kyoka: addDaysISO(dateStr, rules.kyoka),       // 既定: -10日
-        houkoku: addDaysISO(dateStr, rules.houkoku)    // 既定: +7日
+        kyoka: addDaysISO(dateStr, rules.kyoka),                       // 既定: -10日
+        houkoku: addDaysISO(dateEndStr || dateStr, rules.houkoku)      // 既定: +7日
     };
 }

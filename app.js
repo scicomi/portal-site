@@ -238,17 +238,14 @@ function isConflictError(e) {
 
 // 保存しなかった（どの記録にも載っていない）アップロード済みファイルの実体を、保存領域（R2）から消す。
 // 記録から外したファイルには使わない（そちらはサーバーがゴミ箱へ移し、期限が来たら消す）。
-// deleteFile は管理者専用。メンバーのときはサーバーが必ず拒否するので呼ばない（実体は保存領域に残る）。
-// 管理者で失敗したときは、握りつぶさずトーストとコンソールに残す。全件削除できたら true。
+// 管理者でも、無条件に消す deleteFile ではなく discardUpload を使う（サーバーが、どの記録・ゴミ箱からも
+// 参照されていないことを確かめてから消す。参照されていたら消さないが、失敗には数えない）。
+// 失敗したときは、握りつぶさずトーストとコンソールに残す。全件で失敗しなければ true。
 async function deleteStoredFiles(driveIds) {
   const ids = (driveIds || []).filter(Boolean);
   if (ids.length === 0) return true;
-  if (!api.isAdmin()) {
-    console.info('保存しなかったアップロード済みファイルは、管理者でないため保存領域に残ります:', ids);
-    return false;
-  }
   let failed = 0;
-  await Promise.all(ids.map(id => api.deleteFile(id).catch(err => {
+  await Promise.all(ids.map(id => api.discardUpload(id).catch(err => {
     failed++;
     console.warn('ファイル実体を削除できませんでした:', id, err && err.message);
   })));
@@ -1081,6 +1078,9 @@ function finishLogout() {
   Object.keys(localStorage)
     .filter(k => k.indexOf(CONFIG.SEARCH_HISTORY_PREFIX) === 0)
     .forEach(k => localStorage.removeItem(k));
+  // 「あなたの名前」も消す（共用の端末で、次にログインした人が前の人の名前のまま出欠に回答しないように）。
+  // セッション切れなどで入り直すとき（api.js の _handleUnauthorized）は同じ人なので消さない
+  setSavedVoteMemberId('');
   location.href = 'index.html';
 }
 

@@ -65,6 +65,14 @@ function deriveCategoryFromRole(role) {
     return 'member';
 }
 
+// ウィザードの「役職」の選択肢。current が一覧にない役職でも、選択肢に残す（開いて保存するだけで消えないように）
+function memberRoleOptionsHtml(current) {
+    const values = CONFIG.MEMBER_ROLES.map(r => r.value);
+    if (current && !values.includes(current)) values.push(current);
+    return `<option value=""${current ? '' : ' selected'}>なし（一般メンバー）</option>`
+        + values.map(v => `<option value="${escapeAttr(v)}"${v === current ? ' selected' : ''}>${escapeHtml(v)}</option>`).join('');
+}
+
 function _bindMemberTableDelegation() {
     const tbody = document.getElementById('members-tbody');
     if (!tbody) return;
@@ -400,6 +408,11 @@ function openMemberWizard(editId, restored) {
                         <label class="e1-label">ふりがな</label>
                         <input id="wz-mb-furigana" class="e1-input" type="text" placeholder="例: やまだ たろう" value="${escapeAttr(m ? m.Furigana : '')}">
                     </div>
+                    ${isAdmin ? `
+                    <div class="e1-group">
+                        <label class="e1-label">役職</label>
+                        <select id="wz-mb-role" class="e1-input">${memberRoleOptionsHtml(m ? memberRoleOf(m) : '')}</select>
+                    </div>` : ''}
                 </div>
 
                 <!-- Step 2: 学部学科・メモ -->
@@ -515,13 +528,17 @@ async function saveMember() {
     }
 
     const existing = editingMemberId ? membersData.find(m => m.ID === editingMemberId) : null;
-    // 役職・メール・内線・緊急連絡先は編集画面に出さないため、既存の値をそのまま引き継ぐ
-    const role = existing ? memberRoleOf(existing) : '';
+    // 役職は管理者のときだけ選択欄を出し、選んだ役職から区分（教職員かどうか）を決め直す。
+    // 画面での制限で、サーバーは一般のトークンでもメンバーの保存を受け付ける（役職の書き換えも防いでいない）。
+    // 管理者でないとき、およびメール・内線・緊急連絡先は、編集画面に出さないため既存の値をそのまま引き継ぐ
+    const roleSel = api.isAdmin() ? document.getElementById('wz-mb-role') : null;
+    const role = roleSel ? roleSel.value : (existing ? memberRoleOf(existing) : '');
     const item = {
         ID: editingMemberId || genId('mb_'),
         Name: name,
         Furigana: document.getElementById('wz-mb-furigana').value.trim(),
-        Category: existing ? (existing.Category || deriveCategoryFromRole(role)) : deriveCategoryFromRole(role),
+        Category: roleSel ? deriveCategoryFromRole(role)
+            : existing ? (existing.Category || deriveCategoryFromRole(role)) : deriveCategoryFromRole(role),
         Role: role,
         StudentID: normalizeStudentId(document.getElementById('wz-mb-student-id').value),
         Affiliation: document.getElementById('wz-mb-affiliation').value.trim(),
@@ -774,6 +791,7 @@ async function doYearCopy(targetYear, selectedIds) {
         Note: '',
         Email: m.Email || '',
         Extension: m.Extension || '',
+        EmergencyContact: m.EmergencyContact || '',
         FiscalYear: targetYear,
         Active: 'true'
     }));

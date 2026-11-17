@@ -444,9 +444,15 @@ function renderFeedbackPending(events) {
     const cutoff = addDaysISO(today, -5);
     const pending = (events || [])
         .filter(e => {
-            if (isMeetingCategory(e.Category)) return false;
+            if (isMeetingCategory(e.Category) || e.Category === 'other') return false;   // 「その他」は振り返りの対象にしない
             const endDate = e.DateEnd || e.Date;
-            return !!endDate && endDate <= today && endDate >= cutoff;
+            if (!endDate || endDate > today || endDate < cutoff) return false;
+            // 今日が終了日で、終了時刻がまだ来ていないイベントは、終わるまで出さない(日本時間で比べる。TimeEnd が空なら出す)
+            if (endDate === today && e.TimeEnd) {
+                const now = jstParts();
+                if (String(now.hh).padStart(2, '0') + ':' + String(now.mm).padStart(2, '0') < e.TimeEnd) return false;
+            }
+            return true;
         })
         .sort((a, b) => (b.Date || '').localeCompare(a.Date || ''));
     setActionTotal(container, pending.length);
