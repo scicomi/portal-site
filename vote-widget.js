@@ -19,12 +19,14 @@ const VOTE_STATUS_LABELS = { attend: '参加', absent: '不参加', undecided: '
 // 保存・取得（getSavedVoteMemberId / setSavedVoteMemberId）と対象者判定（isVoteEligibleMember /
 // voteEligibleMembers）は、ヘッダーのアカウントメニューでも使うため app.js にある。
 
-// 記憶した名前が現在のメンバー一覧に存在しなければ（年度コピーで ID が変わった等）記憶を破棄して '' を返す。
+// 記憶した名前が現在のメンバー一覧に存在しなければ（削除された等）記憶を破棄して '' を返す。
+// 存在すれば、前の年度の ID のときは今年度の自分の ID へ付け替えて返す（年度一括登録で ID が変わるため）。
 // members が未取得（空）のときは判定できないので、そのまま返す。
+// 返すのは今年度の ID。イベントの年度で回答・判定するときは、さらに memberIdForEvent で読み替える。
 function getValidSavedVoteMemberId(members) {
   const id = getSavedVoteMemberId();
   if (!id || !members || members.length === 0) return id;
-  if (members.some(m => m.ID === id)) return id;
+  if (members.some(m => m.ID === id)) return migrateSavedVoteMemberId(members);
   setSavedVoteMemberId('');
   return '';
 }
@@ -101,7 +103,8 @@ function voteErrorMessage(e) {
 function renderVoteWidget(container, opts) {
   if (!container) return;
   const { event: ev, members, votes } = opts;
-  const memberId = getValidSavedVoteMemberId(members);
+  // 名簿は年度ごとに ID が違うので、イベントの年度の自分の ID で回答する（3 月に 4 月の予定へ答えるときも）
+  const memberId = memberIdForEvent(members, getValidSavedVoteMemberId(members), ev);
   const eligible = voteEligibleMembers(members, ev);
   const memberValid = eligible.some(m => m.ID === memberId);
   const memberGroups = groupMembersByGrade(eligible);

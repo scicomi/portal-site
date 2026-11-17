@@ -17,15 +17,7 @@ const MB_WIZARD_STEPS = [
     { label: '学部学科・メモ' }
 ];
 
-// 学籍番号・教職員番号を大文字半角英数字へ正規化する。
-// 学年フィルタ（gradeOf: 先頭2文字）と院生判定（isGradStudent: 5文字目の M）が
-// 番号の形式に依存するため、全角・小文字のまま保存されると絞り込みに現れなくなる。
-function normalizeStudentId(s) {
-    return String(s || '')
-        .replace(/[０-９Ａ-Ｚａ-ｚ]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
-        .replace(/\s+/g, '')
-        .toUpperCase();
-}
+// 学籍番号の正規化（normalizeStudentId）は、年度をまたいだ本人の見分けでも使うため app.js にある。
 
 // gradeOf / isGradStudent は app.js の共通ヘルパーを使う（出欠・発表者選択などとも共有）。
 
@@ -59,17 +51,12 @@ function myMemberId() {
 }
 
 // m が「自分」の記録か。年度ごとに別レコード（ID が違う）になるため、
-// 選択中の名前と同じ学籍番号（無ければ同名）のレコードも本人とみなす。
+// 選択中の名前と同じ学籍番号（無ければ同名）のレコードも本人とみなす（見分け方は app.js の isSameMemberPerson）。
 function isMyMember(m) {
     const myId = myMemberId();
     if (!myId || !m) return false;
     if (m.ID === myId) return true;
-    const me = membersData.find(x => x.ID === myId);
-    if (!me) return false;
-    const sid = normalizeStudentId(me.StudentID);
-    if (sid) return normalizeStudentId(m.StudentID) === sid;
-    const nm = (me.Name || '').trim();
-    return !!nm && (m.Name || '').trim() === nm;
+    return isSameMemberPerson(membersData.find(x => x.ID === myId), m);
 }
 
 function deriveCategoryFromRole(role) {

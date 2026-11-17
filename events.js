@@ -355,7 +355,7 @@ function populateVoteMemberSelector() {
     const eligible = voteEligibleMembers(membersData);
     if (eligible.length === 0) { bar.classList.add('hidden'); return; }
     bar.classList.remove('hidden');
-    const saved = getSavedVoteMemberId();
+    const saved = getValidSavedVoteMemberId(membersData);   // 前の年度の ID なら、今年度の自分へ付け替える
     const me = eligible.find(m => m.ID === saved);
     const unset = !me;
     const groups = groupMembersByGrade(eligible);
@@ -376,22 +376,25 @@ function populateVoteMemberSelector() {
     }, 250);
 }
 
-function getMyVoteForEvent(eventId) {
-    const memberId = getSavedVoteMemberId();
+// 名簿は年度ごとに ID が違うので、自分の回答はイベントの年度の自分の ID で探す
+function getMyVoteForEvent(ev) {
+    const memberId = memberIdForEvent(membersData, getSavedVoteMemberId(), ev);
     if (!memberId || !allVotesData) return null;
-    return allVotesData.find(v => v.eventId === eventId && v.memberId === memberId) || null;
+    return allVotesData.find(v => v.eventId === ev.ID && v.memberId === memberId) || null;
 }
 
 // 出欠セレクトの change 委譲（イベント ID は既存の data-vote-event から取る。onchange 属性に ID を埋め込まない）
 registerActions({ 'ev-inline-vote': el => onInlineVoteChange(el, el.dataset.voteEvent) });
 
 function onInlineVoteChange(selectEl, eventId) {
-    const memberId = getSavedVoteMemberId();
-    if (!memberId) { toast('先に名前を選択してください', 'info'); selectEl.value = ''; return; }
+    const savedId = getSavedVoteMemberId();
+    if (!savedId) { toast('先に名前を選択してください', 'info'); selectEl.value = ''; return; }
     const status = selectEl.value;
     if (!status) return;
     const ev = eventsData.find(e => e.ID === eventId);
     if (!ev) return;
+    // 前の年度の ID で回答すると、参加回答一覧で「参加」と「未回答」の両方に出るので、イベントの年度の自分の ID で送る
+    const memberId = memberIdForEvent(membersData, savedId, ev);
     const votes = (allVotesData || []).filter(v => v.eventId === eventId);
     submitVoteOptimistic({
         event: ev, votes, memberId, status,
@@ -470,7 +473,9 @@ function onPeriodFilter(period) {
 // カテゴリ・期間の絞り込み（キーワードは renderEvents 側で検索エンジンに通す。
 // スコア順ソートとマッチ理由バッジに検索結果のメタ情報が要るため）。
 // 期間だけの絞り込みはチップ件数バッジでも使うため分離してある。
-function applyPeriodFilter(events) {
+// searchAllPeriods: キーワード検索中で期間が「今後」のとき true。過去のイベントも名前で探せるよう期間で絞らない
+function applyPeriodFilter(events, searchAllPeriods = false) {
+    if (searchAllPeriods && filterState.period === 'upcoming') return events;
     const today = todayISO();
     return events.filter(e => {
         if (filterState.period === 'upcoming') {
@@ -484,8 +489,8 @@ function applyPeriodFilter(events) {
     });
 }
 
-function applyFilters(events) {
-    const periodFiltered = applyPeriodFilter(events);
+function applyFilters(events, searchAllPeriods = false) {
+    const periodFiltered = applyPeriodFilter(events, searchAllPeriods);
     if (filterState.category === 'all') return periodFiltered;
     return periodFiltered.filter(e => (e.Category || 'normal') === filterState.category);
 }
@@ -520,7 +525,9 @@ function renderEvents() {
         source = searchRes.map(r => r.item);
     }
 
-    const filtered = applyFilters(source);
+    // 期間が「今後」のまま検索したときは全期間から探す（年度を選んでいるときは、その年度で絞る）
+    const searchAllPeriods = !!searchMeta && filterState.period === 'upcoming';
+    const filtered = applyFilters(source, searchAllPeriods);
     const sorted = filtered.slice().sort((a, b) => {
         // 検索中は関連度スコア順、同点は従来の日付順
         if (searchMeta) {
@@ -529,7 +536,8 @@ function renderEvents() {
         }
         // 年度を選んだときは年度の始まり（4月1日）が上、3月が一番下になる昇順
         if (filterState.period.startsWith('fy_')) return (a.Date || '').localeCompare(b.Date || '');
-        if (filterState.period !== 'upcoming') return (b.Date || '').localeCompare(a.Date || '');
+        // 全期間の検索は過去のイベントが混ざるので、新しい日付を上にする
+        if (filterState.period !== 'upcoming' || searchAllPeriods) return (b.Date || '').localeCompare(a.Date || '');
         return (a.Date || '').localeCompare(b.Date || '');
     });
 
@@ -545,7 +553,7 @@ function renderEvents() {
         : `${periodLabel}${catLabel ? `（${catLabel}）` : ''} (${sorted.length}件)`;
 
     // チップ件数バッジ（検索中は期間絞り込み後のヒット数をカテゴリ別に表示）と「リセット」の表示更新
-    updateCategoryChipCounts(searchMeta ? applyPeriodFilter(source) : null);
+    updateCategoryChipCounts(searchMeta ? applyPeriodFilter(source, searchAllPeriods) : null);
     updateResetButton();
 
     if (sorted.length === 0) {
@@ -599,7 +607,7 @@ function renderEvents() {
         // 出欠ドロップダウン（今後の予定のみ、幹部会は対象外）
         let voteCell = '';
         if (isUpcoming && allVotesData !== null && ev.Category !== 'admin') {
-            const myVote = getMyVoteForEvent(ev.ID);
+            const myVote = getMyVoteForEvent(ev);
             const curStatus = myVote ? myVote.status : '';
             const colorClass = curStatus ? 'vote-' + curStatus : '';
             const closed = voteDeadlinePassed(ev);

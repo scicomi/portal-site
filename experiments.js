@@ -519,10 +519,16 @@ async function saveExp() {
     closeExpWizard();
     toast('保存しました', 'success');
 
+    // イベントは実験を名前で覚えているので、名前を変えたらイベント側も書き換える(実験の保存が成功したときだけ)
+    const oldName = existing ? (existing.Name || '') : '';
+    const renamed = !!(existing && oldName && oldName !== name);
+
     api.save('experiments', item).then(saved => {
         const idx = expData.findIndex(x => x.ID === item.ID);
         if (idx >= 0) expData[idx] = saved;
         api.saveCache('experiments', expData);
+        // 書き換えの失敗は中で知らせる。ここで待つと、失敗が下の catch(実験の巻き戻し)に流れるので待たない
+        if (renamed) renameExpInEvents(oldName, name);
     }).catch(e => {
         if (optimistic.rollback()) {
             api.saveCache('experiments', expData);
@@ -547,6 +553,70 @@ function reopenFailedExpWizard(item) {
     }
     const editId = expData.find(x => x.ID === item.ID) ? item.ID : null;
     openExpWizard(editId, item);
+}
+
+// イベントの PartsList の実験名を、旧名(完全一致)から新名へ書き換えた配列を返す。
+// 旧名の項目が無ければ null(そのイベントは保存しない)。presenters やほかの項目はそのまま残す。
+function renamePartsList(parts, oldName, newName) {
+    if (!Array.isArray(parts) || !parts.some(p => p && p.name === oldName)) return null;
+    return parts.map(p => (p && p.name === oldName) ? { ...p, name: newName } : p);
+}
+
+// 実験の名前を変えたあと、その実験を含むイベントの実験名を書き換える。
+// サーバーは送った列だけを更新するので、PartsList 以外の列は送らない。
+// 競合したら、そのイベントだけ取り直してもう 1 回試す。失敗は例外にせず、トーストで知らせる。
+async function renameExpInEvents(oldName, newName) {
+    let events;
+    try {
+        events = await api.list('events');
+    } catch (e) {
+        toast('イベントの実験名を書き換えられませんでした: ' + humanizeApiError(e)
+            + '(該当のイベントを編集して実験名を選び直してください)', 'error', 8000);
+        return;
+    }
+    const targets = events.filter(ev => renamePartsList(ev.PartsList, oldName, newName));
+    if (!targets.length) return;
+
+    const saveOne = ev => api.save('events', {
+        ID: ev.ID,
+        PartsList: renamePartsList(ev.PartsList, oldName, newName),
+        _baseUpdatedAt: ev.UpdatedAt || ''
+    });
+    let done = 0;
+    const failures = [];
+    // 1 件ずつ順に保存する(並列にはしない)
+    for (const ev of targets) {
+        try {
+            let saved;
+            try {
+                saved = await saveOne(ev);
+            } catch (e) {
+                if (!isConflictError(e)) throw e;
+                // ほかの人が先にこのイベントを編集した。取り直して、旧名がまだあればもう 1 回だけ試す
+                const latest = (await api.list('events')).find(x => x.ID === ev.ID);
+                // 消えた・旧名が無くなった(ほかの人が直した)イベントは、書き換える必要がないので数えない
+                if (!latest || !renamePartsList(latest.PartsList, oldName, newName)) continue;
+                saved = await saveOne(latest);
+            }
+            const i = events.findIndex(x => x.ID === ev.ID);
+            if (i >= 0 && saved) events[i] = saved;
+            done++;
+        } catch (e) {
+            failures.push(e);
+        }
+    }
+
+    // 端末のキャッシュを最新にする(取り直しに失敗したら、保存結果を反映した手元の一覧で代える)
+    try { api.saveCache('events', await api.list('events')); }
+    catch (_) { api.saveCache('events', events); }
+
+    if (!failures.length) {
+        if (done) toast(`イベント ${done} 件の実験名も書き換えました`, 'success', 4000);
+    } else {
+        toast(`イベント ${failures.length} 件の実験名を書き換えられませんでした: ${humanizeApiError(failures[0])}`
+            + '。該当のイベントを編集して実験名を選び直してください'
+            + (done ? `(${done} 件は書き換えました)` : ''), 'error', 10000);
+    }
 }
 
 // ---- 削除（ウィザード内から） ----

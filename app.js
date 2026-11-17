@@ -869,6 +869,57 @@ function setSavedVoteMemberId(id) {
   else localStorage.removeItem(VOTE_MEMBER_KEY);
 }
 
+// 学籍番号・教職員番号を大文字半角英数字へ正規化する。
+// 学年フィルタ（gradeOf: 先頭2文字）と院生判定（isGradStudent: 5文字目の M）が
+// 番号の形式に依存するため、全角・小文字のまま保存されると絞り込みに現れなくなる。
+// 年度をまたいだ本人の見分け（isSameMemberPerson）でも、表記ゆれで別人扱いしないよう使う。
+function normalizeStudentId(s) {
+  return String(s || '')
+    .replace(/[０-９Ａ-Ｚａ-ｚ]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
+    .replace(/\s+/g, '')
+    .toUpperCase();
+}
+
+// メンバーの年度。FiscalYear が空の古いレコードは今年度とみなす
+function memberFiscalYear(m) {
+  return m.FiscalYear ? parseInt(m.FiscalYear) : currentFiscalYear();
+}
+
+// a と b が同じ人か。名簿は年度ごとに別レコード（ID が違う）になるため、
+// 学籍番号（無ければ名前）で比べる。
+function isSameMemberPerson(a, b) {
+  if (!a || !b) return false;
+  if (a.ID === b.ID) return true;
+  const sid = normalizeStudentId(a.StudentID);
+  if (sid) return normalizeStudentId(b.StudentID) === sid;
+  const nm = (a.Name || '').trim();
+  return !!nm && (b.Name || '').trim() === nm;
+}
+
+// 記憶した名前の ID を、同じ人の fy 年度のレコードの ID へ読み替える。
+// 年度が替わっても記憶は前の年度の ID のままなので、出欠はイベントの年度の ID で回答・判定する必要がある。
+// その年度に同じ人が居なければ（名簿がまだ無い・卒業した等）、id をそのまま返す。
+function memberIdForFiscalYear(members, id, fy) {
+  const me = id && (members || []).find(m => m.ID === id);
+  if (!me || memberFiscalYear(me) === fy) return id;
+  const same = members.find(m => memberFiscalYear(m) === fy && isSameMemberPerson(me, m));
+  return same ? same.ID : id;
+}
+
+// イベントの年度（取れなければ今年度）での、id の人の ID
+function memberIdForEvent(members, id, ev) {
+  return memberIdForFiscalYear(members, id, (ev && getFiscalYear(ev.Date)) || currentFiscalYear());
+}
+
+// 記憶した名前を、今年度の自分のレコードの ID へ付け替えて返す（年度一括登録で ID が変わるため）。
+// 今年度の自分が見つからなければ、記憶はそのまま残す（消すと、名簿ができる前に名前を選び直させてしまう）。
+function migrateSavedVoteMemberId(members) {
+  const id = getSavedVoteMemberId();
+  const next = memberIdForFiscalYear(members, id, currentFiscalYear());
+  if (next !== id) setSavedVoteMemberId(next);
+  return next;
+}
+
 // 出欠の回答・集計はコーディネーター・アドバイザーを対象外にする
 function isVoteEligibleMember(m) {
   const r = memberRoleOf(m);
@@ -882,8 +933,7 @@ function voteEligibleMembers(members, ev) {
     if (!m.Name) return false;
     if (m.Active === 'false') return false;
     if (!isVoteEligibleMember(m)) return false;
-    const fy = m.FiscalYear ? parseInt(m.FiscalYear) : currentFiscalYear();
-    return fy === fyTarget;
+    return memberFiscalYear(m) === fyTarget;
   });
 }
 
@@ -909,12 +959,12 @@ async function refreshAccountName() {
       btnEl.setAttribute('aria-label', hasName ? `名前を変更（現在: ${text}）` : '名前を設定');
     }
   };
-  const id = getSavedVoteMemberId();
-  if (!id) { set('名前を設定', false); return; }
+  if (!getSavedVoteMemberId()) { set('名前を設定', false); return; }
   try {
     const members = await loadMembersForName();
+    const id = migrateSavedVoteMemberId(members);   // 前の年度の ID なら、今年度の自分へ付け替える
     const me = members.find(m => m.ID === id);
-    // 一覧に居ない（年度コピーで ID が変わった等）なら、未設定として選び直してもらう
+    // 一覧に居ない（削除された等）なら、未設定として選び直してもらう
     set(me ? me.Name : '名前を設定', !!me);
   } catch (_) {
     set('名前を設定', false);
@@ -968,7 +1018,7 @@ function showNameChangeModal() {
       sel.innerHTML = '<option value="">選べるメンバーがいません</option>';
       return;
     }
-    const current = getSavedVoteMemberId();
+    const current = migrateSavedVoteMemberId(members);   // 前の年度の ID でも、今年度の自分を選んだ状態で開く
     sel.innerHTML = '<option value="">-- 名前を選択 --</option>' +
       groupMembersByGrade(eligible).map(g =>
         `<optgroup label="${escapeAttr(g.label)}">${g.members.map(m =>

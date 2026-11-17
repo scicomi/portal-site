@@ -536,11 +536,15 @@ function updateScopeBadges() {
 
 // ---- 会場情報・緊急連絡先 ----
 
-// 選択中の開催回を優先し、無ければ同シリーズの他の回から補完する
+// 選択中の開催回を優先し、無ければ同シリーズの「同じ場所の回」から補完する。
+// 場所が違う回から補うと、別の会場の住所や緊急連絡先が今の会場名の下に出てしまうため。
 function findSafetyInfo() {
     const cur = currentEvent();
     if (cur && (cur.Address || cur.PostalCode || cur.LocationTel || cur.EmergencyHospital || cur.EmergencyPolice)) return cur;
+    const curLoc = cur ? String(cur.Location || '').trim() : '';
+    if (!curLoc) return null;
     for (const ev of seriesEvents) {
+        if (String(ev.Location || '').trim() !== curLoc) continue;
         if (ev.Address || ev.PostalCode || ev.LocationTel || ev.EmergencyHospital || ev.EmergencyPolice) return ev;
     }
     return null;
@@ -1115,7 +1119,7 @@ function shouldOpenVoteWidget(ev) {
     if (ev.Category === 'admin') return false;
     if ((ev.DateEnd || ev.Date || '') < todayISO()) return false;
     if (voteDeadlinePassed(ev)) return false;
-    const me = getSavedVoteMemberId();
+    const me = memberIdForEvent(membersCache, getSavedVoteMemberId(), ev);   // 名簿は年度ごとに ID が違うので、イベントの年度の自分で見る
     if (!me) return true;   // 名前が未設定でも、回答欄の中で名前を選べる
     return !(votesCache[ev.ID] || []).some(v => v.memberId === me && v.status);
 }
@@ -1341,17 +1345,20 @@ function restoreReflectionDraft(box, evId) {
 }
 
 // 記入できるメンバー(退会済みを除く)。名前を選ぶ欄の選択肢
+// 名簿は年度ごとに別レコードなので、全年度を並べると同じ人が年度の数だけ出る。この回の年度(取れなければ今年度)の名簿だけにする
 function feedbackAuthorOptionsHtml() {
-    const list = (membersCache || []).filter(m => m.Name && m.Active !== 'false');
+    const ev = currentEvent();
+    const fy = (ev && getFiscalYear(ev.Date)) || currentFiscalYear();
+    const list = (membersCache || []).filter(m => m.Name && m.Active !== 'false' && memberFiscalYear(m) === fy);
     return '<option value="">-- 名前を選択 --</option>' +
         groupMembersByGrade(list).map(g =>
             `<optgroup label="${escapeAttr(g.label)}">${g.members.map(m => `<option value="${escapeAttr(m.ID)}">${escapeHtml(m.Name)}</option>`).join('')}</optgroup>`
         ).join('');
 }
 
-// 端末に記憶した「あなたの名前」に当たるメンバー(無い・名簿に居ないなら null)
+// 端末に記憶した「あなたの名前」に当たるメンバー(無い・名簿に居ないなら null)。この回の年度の自分のレコードを使う
 function savedFeedbackAuthor() {
-    const id = getSavedVoteMemberId();
+    const id = memberIdForEvent(membersCache, getSavedVoteMemberId(), currentEvent());
     const m = id && (membersCache || []).find(x => x.ID === id);
     return m ? { id: m.ID, name: m.Name } : null;
 }
@@ -1492,10 +1499,15 @@ function renderResultsPane() {
     }
 }
 
-// 振り返りを書いた本人(または、名前なしの以前の記入)だけが、編集・削除できる
+// 振り返りを書いた本人(または、名前なしの以前の記入)だけが、編集・削除できる。
+// 記入したときと今とで年度が替わり ID が違っても、同じ人(同じ学籍番号、無ければ同名)なら本人とみなす
 function canModifyFeedback(en) {
     const me = getSavedVoteMemberId();
-    return !en.memberId || (!!me && en.memberId === me);
+    if (!en.memberId) return true;
+    if (!me) return false;
+    if (en.memberId === me) return true;
+    const list = membersCache || [];
+    return isSameMemberPerson(list.find(m => m.ID === me), list.find(m => m.ID === en.memberId));
 }
 
 // 1 人分ずつの行。名前を添え、直せる記入には編集・削除ボタンを付ける(actions を渡したときだけ)
@@ -1694,8 +1706,6 @@ function openFeedbackEdit(evId, field, entryId) {
         </div>`;
     const close = () => overlay.remove();
     overlay.querySelector('[data-close]').addEventListener('click', close);
-    bindOverlayClose(overlay, close);
-    bindModalEscape(overlay, close);
     overlay.querySelector('#fb-edit-save').addEventListener('click', async (e) => {
         const text = overlay.querySelector('#fb-edit-text').value.trim();
         if (!text) { toast('内容を入力してください（消したいときは削除してください）', 'error'); return; }
@@ -1709,6 +1719,8 @@ function openFeedbackEdit(evId, field, entryId) {
         toast('保存しました', 'success');
     });
     document.body.appendChild(overlay);
+    // 入力に変更があるときだけ確認を挟む（初期値は、テキストエリアに入れたあとのこの時点で覚える）
+    bindEditDismissGuard(overlay, close);
     trapFocus(overlay.querySelector('.modal-content'));
     overlay.querySelector('#fb-edit-text').focus();
 }

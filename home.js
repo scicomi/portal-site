@@ -465,7 +465,7 @@ function renderFeedbackPending(events) {
 // 名前（VOTE_MEMBER_KEY）が未設定なら「名前を選択」バナー、設定済みなら出欠未回答バナーを出す
 // （両方同時には出さない。名前が無ければ未回答判定もできないため）。
 function renderIdentityBanners(events, members, votes) {
-    const memberId = getValidSavedVoteMemberId(members);   // 存在しない名前（年度コピー等）は破棄して選び直してもらう
+    const memberId = getValidSavedVoteMemberId(members);   // 存在しない名前は破棄して選び直してもらう（前の年度の ID は今年度へ付け替わる）
     if (!memberId) {
         renderNameSelectBanner(members);
         hideVoteReminderBanner();
@@ -529,8 +529,12 @@ function renderVoteReminder(events, members, votes, memberId) {
         .filter(e => e.Category !== 'admin')
         .filter(e => (e.DateEnd || e.Date) >= today)
         .filter(e => !voteDeadlinePassed(e))
-        .filter(e => voteEligibleMembers(members, e).some(m => m.ID === memberId))
-        .filter(e => !(votes || []).some(v => v.eventId === e.ID && v.memberId === memberId))
+        .filter(e => {
+            // 名簿は年度ごとに ID が違うので、イベントの年度の自分の ID で判定する
+            const id = memberIdForEvent(members, memberId, e);
+            return voteEligibleMembers(members, e).some(m => m.ID === id)
+                && !(votes || []).some(v => v.eventId === e.ID && v.memberId === id);
+        })
         .sort((a, b) => (a.Date || '').localeCompare(b.Date || ''));
 
     if (pending.length === 0) { banner.classList.add('hidden'); return; }

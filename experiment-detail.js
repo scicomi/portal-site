@@ -69,7 +69,7 @@ function showLoadMessage(html) {
 }
 
 async function init() {
-    bindOverlayClose(document.getElementById('feedback-modal'), closeFeedbackModal);
+    bindOverlayClose(document.getElementById('feedback-modal'), attemptCloseFeedbackModal);
     bindOverlayClose(document.getElementById('video-modal'), closeVideoModal);
     document.getElementById('fb-privacy-note').textContent = REFLECTION_PRIVACY_NOTE;
 
@@ -406,11 +406,25 @@ function openAddFeedback() {
     document.getElementById('fb-text').value = '';
     const modal = document.getElementById('feedback-modal');
     modal.classList.remove('hidden');
-    bindModalEscape(modal, closeFeedbackModal);
+    feedbackInitialState = feedbackStateSnapshot();
+    bindModalEscape(modal, attemptCloseFeedbackModal);
     // Tab がモーダル外へ抜けないよう閉じ込める。静的モーダル（再利用）なので
     // リスナーの多重登録を避けて一度だけ束縛する（要素構成は開くたびに不変）。
     if (!modal._trapBound) { trapFocus(modal.querySelector('.modal-content')); modal._trapBound = true; }
     setTimeout(() => document.getElementById('fb-text')?.focus(), 50);
+}
+
+// 背景クリック・Esc で閉じるときの誤操作ガード。入力に変更があれば確認を挟む（キャンセルボタン・保存後は closeFeedbackModal を直接呼ぶ）。
+// モーダルは HTML に最初からあって使い回すため、app.js の bindEditDismissGuard は使わず、開いたときに控えた値と比べる。
+let feedbackInitialState = '';
+function feedbackStateSnapshot() {
+    return JSON.stringify([...document.querySelectorAll('#feedback-modal input, #feedback-modal textarea, #feedback-modal select')]
+        .filter(el => el.type !== 'file')
+        .map(el => (el.type === 'checkbox' || el.type === 'radio') ? String(el.checked) : el.value));
+}
+function attemptCloseFeedbackModal() {
+    if (feedbackStateSnapshot() === feedbackInitialState) { closeFeedbackModal(); return; }
+    showDiscardConfirm(closeFeedbackModal);
 }
 
 function closeFeedbackModal() {

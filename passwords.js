@@ -33,7 +33,7 @@ async function init() {
         return;
     }
     showAdminBody();
-    bindOverlayClose(document.getElementById('pw-modal-edit'), closePwModal);
+    bindOverlayClose(document.getElementById('pw-modal-edit'), attemptClosePwModal);
     // 検索窓（デバウンスのみ。このページは検索語自体が機微なため履歴・サジェストは付けない）
     attachSearchBox(document.getElementById('pw-search'), {
         onSearch: (v) => {
@@ -426,7 +426,8 @@ function openPwModal() {
     pwWizardSetStep(0);
     const modal = document.getElementById('pw-modal-edit');
     modal.classList.remove('hidden');
-    bindModalEscape(modal, closePwModal);
+    pwModalInitialState = pwModalStateSnapshot();
+    bindModalEscape(modal, attemptClosePwModal);
     // Tab がモーダル外へ抜けないよう閉じ込める（静的モーダルなので一度だけ束縛）
     if (!modal._trapBound) { trapFocus(modal.querySelector('.wizard-panel')); modal._trapBound = true; }
     setTimeout(() => document.getElementById('pw-f-name')?.focus(), 50);
@@ -454,10 +455,26 @@ function editPwEntry(id) {
     pwWizardSetStep(0);
     const modal = document.getElementById('pw-modal-edit');
     modal.classList.remove('hidden');
-    bindModalEscape(modal, closePwModal);
+    pwModalInitialState = pwModalStateSnapshot();
+    bindModalEscape(modal, attemptClosePwModal);
     // 編集時はこれまでフォーカスがモーダル外に残っていたので、内側へ移し Tab も閉じ込める
     if (!modal._trapBound) { trapFocus(modal.querySelector('.wizard-panel')); modal._trapBound = true; }
     setTimeout(() => document.getElementById('pw-f-name')?.focus(), 50);
+}
+
+// 背景クリック・Esc で閉じるときの誤操作ガード。入力に変更があれば確認を挟む（キャンセルボタン・保存後は closePwModal を直接呼ぶ）。
+// モーダルは HTML に最初からあって使い回すため、app.js の bindEditDismissGuard は使わず、開いたときに控えた値と比べる。
+let pwModalInitialState = '';
+function pwModalStateSnapshot() {
+    // type=file は値を読めないので対象外。写真は pwEditingPhotos で見る
+    const fields = [...document.querySelectorAll('#pw-modal-edit input, #pw-modal-edit textarea, #pw-modal-edit select')]
+        .filter(el => el.type !== 'file')
+        .map(el => (el.type === 'checkbox' || el.type === 'radio') ? String(el.checked) : el.value);
+    return JSON.stringify([fields, pwEditingPhotos]);
+}
+function attemptClosePwModal() {
+    if (pwModalStateSnapshot() === pwModalInitialState) { closePwModal(); return; }
+    showDiscardConfirm(closePwModal);
 }
 
 // 保存せずに閉じたときは、このモーダルでアップロードした未保存の写真を R2 から消す（保存成功時は空になっている）。
