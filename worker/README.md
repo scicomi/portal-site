@@ -2,18 +2,18 @@
 
 旧 GAS の Web アプリ(`gas/Code.gs`。削除済みで git の履歴にだけ残る)の置き換え。設計は [../docs/08_cloudflare_migration_design.md](../docs/08_cloudflare_migration_design.md)。
 
-- **API**: Workers(`src/`)。クライアント(`../api.js`)とは、`action` を POST する従来の方式・JSON の形・エラーコードで互換
-- **データ**: D1(テーブル定義は `migrations/` の SQL を番号順に適用した結果。列の一覧は `src/tables.js`)。列名はスプレッドシート時代の列名のまま
-- **ファイル**: R2(`/files/<キー>` で公開。ログイン不要)
-- **定期実行**: 毎日 03:00 JST に D1 を R2 の `backups/` に保存し、古いログを整理(`src/maintenance.js`)。1 分ごとに、プッシュ通知の送信待ちを送る(`src/push.js`)
-- **プッシュ通知**: Web Push を Worker から直接送る(暗号化と署名は `src/webpush.js`、登録と送信待ちは `src/push.js`)。設計は [../docs/11_pwa_push_plan.md](../docs/11_pwa_push_plan.md)
-- **Teams への通知**: 新規のイベントは自動、変更は詳細ページのボタンで、Power Automate のフロー経由で Teams に投稿する(`src/teams.js`)。送信先は Secret の `TEAMS_WEBHOOK_URL`(未登録なら機能ごと無効)。設計・フローの構造・本番の手順は [../docs/12_teams_notify_plan.md](../docs/12_teams_notify_plan.md)
+- API: Workers(`src/`)。クライアント(`../api.js`)とは `action` を POST する従来の方式・JSON の形・エラーコードで互換
+- データ: D1(テーブル定義は `migrations/` の SQL を番号順に適用した結果。列の一覧は `src/tables.js`)。列名はスプレッドシート時代の列名のまま
+- ファイル: R2(`/files/<キー>` で公開。ログイン不要)
+- 定期実行: 毎日 03:00 JST に D1 を R2 の `backups/` に保存し、古いログを整理(`src/maintenance.js`)。1 分ごとに、プッシュ通知の送信待ちを送る(`src/push.js`)
+- プッシュ通知: Web Push を Worker から直接送る(暗号化と署名は `src/webpush.js`、登録と送信待ちは `src/push.js`)。設計は [../docs/11_pwa_push_plan.md](../docs/11_pwa_push_plan.md)
+- Teams への通知: 新規のイベントは自動、変更は詳細ページのボタンで、Power Automate のフロー経由で Teams に投稿する(`src/teams.js`)。送信先は Secret の `TEAMS_WEBHOOK_URL`(未登録なら機能ごと無効)。設計・フローの構造・本番の手順は [../docs/12_teams_notify_plan.md](../docs/12_teams_notify_plan.md)
 
 ## ローカル開発
 
 Wrangler は `package.json` で 4.147.0 に固定している。**Node.js 22 以上**が必要(動作確認は Node 24)。
 
-**Windows では、リポジトリを短いパス(例: `C:\work\portal`)に置く。** ローカル DB の SQLite ファイルのフルパスが Windows の 260 文字上限を超えると、`npm run db:migrate:local` などが `internal error; reference=...` だけで失敗する(原因がエラーから分からない)。OneDrive 配下や深いフォルダは避ける。
+**Windows ではリポジトリを短いパス(例: `C:\work\portal`)に置く。** ローカル DB の SQLite ファイルのフルパスが Windows の 260 文字上限を超えると、`npm run db:migrate:local` などが `internal error; reference=...` だけで失敗する(原因がエラーから分からない)。OneDrive 配下や深いフォルダは避ける。
 
 Git Bash(mac / Linux のターミナルも同じ):
 
@@ -29,7 +29,7 @@ node scripts/gen-vapid.mjs --local                                       # プ�
 echo PUSH_ALLOW_LOCAL_ENDPOINT=true >> .dev.vars                          # 通知のテストで 127.0.0.1 を宛先に使う
 echo PUSH_NOTIFY_DELAY_SEC=0 >> .dev.vars                                 # イベントの通知を待たずに送る(本番は約 3 分待つ)
 npm run dev            # http://127.0.0.1:8787
-npm test               # 別ターミナルで。API の契約を検証する
+npm test               # 別ターミナルで。API の入出力を検証する
 ```
 
 Windows の PowerShell(`VAR=値 コマンド` の書き方が使えないので、環境変数を先に入れる):
@@ -52,9 +52,9 @@ npm test               # 別の PowerShell で
 - `npm test` は起動中のローカル Worker(`npm run dev`)に接続する結合テスト。起動していないと全件 `fetch failed` になる
 - 接続先とパスワードは環境変数で変えられる(`worker/test/api.test.mjs` 冒頭)。既定は `API_BASE=http://127.0.0.1:8787`、`TEST_MEMBER_PW=test-member-pw`、`TEST_ADMIN_PW=test-admin-pw`。別のポートで `npm run dev` を起動したときや、`set-password.mjs` で別のテスト用パスワードを入れたときは、同じ値を渡す(例: PowerShell は `$env:API_BASE='http://127.0.0.1:8790'; npm test`)。ほかの Worker が 8787 で動いていると、意図しない相手にテストが当たるので注意
 - 別のポート・別の保存先で動かすとき(複数の作業を並行するときなど): `npx wrangler dev --local --persist-to .wrangler/state-x --port 8790 --inspector-port 9233`。`set-password.mjs` は既定の保存先(`.wrangler/state`)に書くので、別の保存先に使う場合は、先に `.wrangler/state` をフォルダごとコピーしておく。復元スクリプトは `--persist-to=<フォルダ>` で保存先を選べる
-- プッシュ通知のテストは、テストの中に配信基盤の代わりの受け口(127.0.0.1)を立て、届いた通知を復号して確かめる。`.dev.vars` に鍵か `PUSH_ALLOW_LOCAL_ENDPOINT=true` が無いと、そのテストだけ飛ばす(skipped と出る)。`.dev.vars` を書き換えたら `npm run dev` を起動し直す(起動中のサーバーは、コードは読み直すが `.dev.vars` は読み直さない)
+- プッシュ通知のテストでは、テストの中にプッシュの配信サーバーの代わりになる受信用のサーバー(127.0.0.1)を立て、届いた通知を復号して確かめる。`.dev.vars` に鍵か `PUSH_ALLOW_LOCAL_ENDPOINT=true` が無いと、そのテストだけ飛ばす(skipped と出る)。`.dev.vars` を書き換えたら `npm run dev` を起動し直す(起動中のサーバーは、コードは読み直すが `.dev.vars` は読み直さない)
 - `npm run dev` は `--var GEMINI_ENABLED:false` 付きで起動する(本番の `wrangler.toml` は `"true"` だが、ローカルから本物の Gemini へ送らないため)。
-- 振り返りの要約の結合テスト(`test/summary-api.test.mjs`)は、テストの中に偽の Gemini(127.0.0.1:18788)を立てる。Worker を `--var GEMINI_ENABLED:true --var GEMINI_API_BASE:http://127.0.0.1:18788 --var SUMMARY_DELAY_SEC:0 --var SUMMARY_AUTO_DAILY_LIMIT:1000` 付きで起動し、`GEMINI_TEST_PORT=18788 npm test` で動かす(手順はファイルの先頭)。普段の `npm run dev` では、停止中の動きだけを確かめて、残りは飛ばす。**本物の Gemini には送らない**(`GEMINI_API_BASE` は 127.0.0.1 / localhost しか受け付けない)
+- 振り返りの要約の結合テスト(`test/summary-api.test.mjs`)は、テストの中に偽の Gemini(127.0.0.1:18788)を立てる。Worker を `--var GEMINI_ENABLED:true --var GEMINI_API_BASE:http://127.0.0.1:18788 --var SUMMARY_DELAY_SEC:0 --var SUMMARY_AUTO_DAILY_LIMIT:1000` 付きで起動し、`GEMINI_TEST_PORT=18788 npm test` で動かす(手順はファイルの先頭)。普段の `npm run dev` では停止中の動きだけを確かめて、残りは飛ばす。**本物の Gemini には送らない**(`GEMINI_API_BASE` は 127.0.0.1 / localhost しか受け付けない)
 - `npm run dev` は `--test-scheduled` 付きで起動する(テストが定期実行を呼ぶため。ローカルだけの機能)。定期実行を手で動かすには、`curl "http://127.0.0.1:8787/cdn-cgi/handler/scheduled?cron=*+*+*+*+*"`(通知の送信)/ `cron=0+18+*+*+*`(毎日の処理)
 - テストはローカル DB の設定(ブランド名など)を既定値に戻してから始める。ログイン試行制限のテストはテスト専用の IP だけをロックするので、続けて再実行できる
 
@@ -104,7 +104,7 @@ node scripts/restore.mjs <backup.json> --remote --yes    # 実行(先に現在�
 ## 運用メモ
 
 - **パスワードを変えると**、そのロールのトークンが全員失効して再ログインになる(設定画面からの変更も同じ)。
-- **無料枠**: Workers 10 万リクエスト/日、CPU 10ms/回、D1 読み取り 500 万行/日・書き込み 10 万行/日・5GB、R2 10GB。超えると D1 はエラーを返す。
+- 無料枠: Workers 10 万リクエスト/日、CPU 10ms/回、D1 読み取り 500 万行/日・書き込み 10 万行/日・5GB、R2 10GB。超えると D1 はエラーを返す。
 - パスワードのハッシュ(PBKDF2)が CPU 10ms を超えてログインに失敗する場合は、`wrangler.toml` の `PBKDF2_ITERATIONS` を下げるか、有料プラン(月 $5)にする。
 - バックアップ(`backups/YYYY-MM-DD.json`)には `secrets`(パスワードのハッシュ・API キー)を含めない。復元しても D1 の `secrets` は変わらない。D1 を作り直した場合は、パスワードと API キーを設定し直す。
 - 本番の識別子: D1 `scicomi-portal`(`wrangler.toml` に ID)、R2 `scicomi-portal-files`、URL `https://scicomi-portal.scicomi.workers.dev`
