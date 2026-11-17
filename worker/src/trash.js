@@ -162,7 +162,9 @@ function driveIdsOf(row) {
 // キーは推測されにくいランダムな値なので、文字列に含まれるかで判定する(ガイド本文の画像 URL なども拾える)。
 // 完全削除で、他のレコードが使っているファイルを消さないため(イベントを複製して同じファイルを持つ場合や、
 // 他人のファイルのキーを書き込んだレコードを作って完全削除する場合。deleteFile は管理者専用だが、完全削除はメンバーもできる)。
-async function isFileReferenced(env, key, exceptTrashId) {
+// exceptTrashId: 判定から外すゴミ箱の行の ID。外す行がないときは ''(ゴミ箱の ID は空にならないので、全行を見る)。
+// 保存しなかったアップロードを消す action 'discardUpload'(index.js)も、これで確かめてから消す。
+export async function isFileReferenced(env, key, exceptTrashId) {
   for (const res of Object.values(RESOURCES)) {
     // ?1 で同じ値を全列に使う(列ごとに値を渡すと、列が増えたとき D1 の 1 文あたりの上限 100 個に近づくため)
     const where = res.columns.map(c => 'instr(' + q(c) + ', ?1) > 0').join(' OR ');

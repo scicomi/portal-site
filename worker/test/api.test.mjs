@@ -690,6 +690,36 @@ test('ファイル: アップロード → 公開 URL で取得(ログイン不�
   assert.equal((await fetch(BASE + '/files/..%2Fsecret')).status, 404);
 });
 
+test('ファイル: 保存しなかったアップロードはメンバーが消せる(discardUpload)。レコードが使っているファイルは消さない', async () => {
+  const upload = name => post({ action: 'uploadFile', token: member, file: { name, mimeType: 'text/plain', base64: Buffer.from(name).toString('base64') } });
+  const localUrl = f => f.url.replace(/^https?:\/\/[^/]+/, BASE);
+  const evKeep = 'ev_test_discard_' + Date.now();
+  try {
+    // (a) アップロードしただけ(どこにも保存していない)ファイルは、メンバーのトークンで消える
+    const tmp = (await upload('一時.txt')).file;
+    assert.equal((await fetch(localUrl(tmp))).status, 200);
+    assert.deepEqual(await post({ action: 'discardUpload', token: member, driveId: tmp.driveId }), { success: true, deleted: true });
+    assert.equal((await fetch(localUrl(tmp))).status, 404);
+
+    // (b) レコード(イベントの Files)に保存したファイルは消さない(失敗ではなく deleted: false)
+    const kept = (await upload('保存済み.txt')).file;
+    assert.equal((await post({ action: 'save', resource: 'events', token: member, item: { ID: evKeep, Title: '保存済みファイル', Date: '2099-01-05', Category: 'normal', Files: [kept] } })).success, true);
+    assert.deepEqual(await post({ action: 'discardUpload', token: member, driveId: kept.driveId }), { success: true, deleted: false });
+    assert.equal((await fetch(localUrl(kept))).status, 200);
+
+    // (c) トークンなしは unauthorized。形式の不正なキー("/" を含む backups/ 配下など)は何もしない
+    assert.equal((await post({ action: 'discardUpload', driveId: kept.driveId })).error, 'unauthorized');
+    assert.equal((await post({ action: 'discardUpload', token: member, driveId: 'backups/x.json' })).error, 'invalid_file');
+    assert.equal((await post({ action: 'discardUpload', token: member, driveId: '' })).error, 'invalid_file');
+    assert.equal((await fetch(localUrl(kept))).status, 200);
+  } finally {
+    // イベントをゴミ箱経由で完全に削除する(ファイルの実体も、ほかに参照がなければ消える)
+    await post({ action: 'delete', resource: 'events', id: evKeep, token: member });
+    const left = (await post({ action: 'listTrash', token: member })).items.filter(x => x.recordId === evKeep);
+    for (const t of left) await post({ action: 'purgeTrash', token: member, id: t.id });
+  }
+});
+
 // POST /upload: 本文がファイルそのもの(base64 にしない)。トークンは Authorization、名前は X-File-Name
 function rawUpload(body, { token, name, rawName, type } = {}) {
   const h = { 'Content-Type': type || 'application/octet-stream' };
@@ -853,13 +883,13 @@ test('投票: eventId / memberId の形式が不正なら invalid_id', async () 
 
 // テスト専用の IP(RATE_LIMIT_TEST_IP)だけをロックする。実際の接続元(127.0.0.1)の admin スコープはロックしないので、
 // 続けて npm test を再実行したり、画面から幹部ログインしたりできる。
-test('ログイン試行制限: 並列に大量の誤パスワードを送っても、検証まで進めるのは上限(30 回)まで', async () => {
+test('ログイン試行制限: 並列に大量の誤パスワードを送っても、検証まで進めるのは上限(100 回)まで', async () => {
   const asTestIp = { 'CF-Connecting-IP': RATE_LIMIT_TEST_IP };
-  const rs = await Promise.all(Array.from({ length: 45 }, () => post({ action: 'adminAuth', admin_password: 'wrong-password-x' }, asTestIp)));
+  const rs = await Promise.all(Array.from({ length: 150 }, () => post({ action: 'adminAuth', admin_password: 'wrong-password-x' }, asTestIp)));
   const limited = rs.filter(r => r.error === 'rate_limited').length;
   rs.forEach(r => assert.equal(r.success, false));
-  assert.ok(45 - limited <= 30, 'rate_limited 以外が ' + (45 - limited) + ' 件');
-  assert.ok(limited >= 15);
+  assert.ok(150 - limited <= 100, 'rate_limited 以外が ' + (150 - limited) + ' 件');
+  assert.ok(limited >= 50);
   // 上限中は正しいパスワードでも通らない
   assert.equal((await post({ action: 'adminAuth', admin_password: ADMIN_PW }, asTestIp)).error, 'rate_limited');
   // 別スコープ(一般ログイン)は影響を受けない
@@ -874,12 +904,12 @@ test('ログイン試行制限: 並列に大量の誤パスワードを送って
 test('ログイン試行制限: 一般パスワードでの成功を挟んでも、失敗の記録は消えない(幹部パスワードの推測を続けられない)', async () => {
   const asIp = { 'CF-Connecting-IP': '203.0.113.' + (1 + Math.floor(Math.random() * 254)) + '-' + Date.now() };
   const wrong = () => post({ action: 'login', password: 'wrong-admin-guess-x' }, asIp);
-  const first = await Promise.all(Array.from({ length: 20 }, wrong));
+  const first = await Promise.all(Array.from({ length: 60 }, wrong));
   first.forEach(r => assert.equal(r.success, false));
   assert.equal((await post({ action: 'login', password: MEMBER_PW }, asIp)).success, true);
-  const second = await Promise.all(Array.from({ length: 20 }, wrong));
+  const second = await Promise.all(Array.from({ length: 60 }, wrong));
   const limited = second.filter(r => r.error === 'rate_limited').length;
-  assert.ok(limited >= 10, '成功を挟んだあとも上限(30 回)で止まること。rate_limited = ' + limited);
+  assert.ok(limited >= 20, '成功を挟んだあとも上限(100 回)で止まること。rate_limited = ' + limited);
   assert.equal((await post({ action: 'login', password: ADMIN_PW }, asIp)).error, 'rate_limited');
 });
 

@@ -113,7 +113,9 @@ export async function storePassword(env, key, password) {
 // ---- ログイン試行の制限(IP 単位) ----
 
 const FAIL_WINDOW_S = 600;   // 10 分
-const FAIL_LOCK_COUNT = 30;  // この回数を超えたら、その IP は一時的に拒否
+// この回数を超えたら、その IP は一時的に拒否。学内 Wi-Fi のように多くの人が同じ IP になる回線で、
+// 誰かの失敗が重なっても同じ回線の利用者全員を締め出さないよう、多めにしている(30 から上げた)
+const FAIL_LOCK_COUNT = 100;
 
 export function clientIp(request) {
   return request.headers.get('CF-Connecting-IP') || 'unknown';

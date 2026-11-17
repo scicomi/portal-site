@@ -96,8 +96,13 @@ export async function uploadFileRaw(env, request) {
   return storedFile(request, name, key, length);
 }
 
+// アップロードしたファイルのキーの形か。"/" を含むキー(backups/ 配下のバックアップなど)は対象外にする
+export function isFileKey(key) {
+  return !!key && /^[A-Za-z0-9._-]+$/.test(key);
+}
+
 export async function deleteFile(env, key) {
-  if (!key || !/^[A-Za-z0-9._-]+$/.test(key)) return false;
+  if (!isFileKey(key)) return false;
   await env.FILES.delete(key);
   return true;
 }

@@ -616,6 +616,16 @@ export async function notifyTeamsNow(env, id) {
   try {
     await postToTeams(env, body);
   } catch (e) {
+    // 確保のために作った(または pending に変えた)行を戻す。pending のまま残すと、約 2 分後に drainTeams が拾って自動で送り直し、
+    // 「ボタンを押したときだけ送る」に反する(タイムアウトで失敗と見ても実際は届いていた場合は二重投稿にもなる)。
+    // もともと pending だった行も、自動で送らない 'failed' に倒す(ボタンで送り直せる)
+    if (kind === 'new') {
+      try {
+        if (!row) await env.DB.prepare("DELETE FROM teams_notify WHERE EventID = ? AND State = 'pending'").bind(id).run();
+        else await env.DB.prepare("UPDATE teams_notify SET State = ?, DueAt = ?, Attempts = ? WHERE EventID = ? AND State = 'pending'")
+          .bind(row.State === 'pending' ? 'failed' : row.State, row.DueAt || 0, row.Attempts || 0, id).run();
+      } catch (e2) { console.error('teams claim rollback failed: ' + (e2 && e2.message || e2)); }
+    }
     return { success: false, error: 'teams_failed', detail: String((e && e.message) || e).slice(0, 40) };
   }
   await markSent(env, id, ev);

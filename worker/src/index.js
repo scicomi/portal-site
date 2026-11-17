@@ -14,7 +14,7 @@ import {
   listResource, listAllData, saveResource, deleteResource, ConflictError,
   listEventVotes, voteDeadlinePassed, upsertVote, appendAuditLog, ID_PATTERN
 } from './data.js';
-import { uploadFile, uploadFileRaw, deleteFile, serveFile } from './files.js';
+import { uploadFile, uploadFileRaw, deleteFile, isFileKey, serveFile } from './files.js';
 import { runMaintenance } from './maintenance.js';
 import {
   pushEnabled, subscribePush, unsubscribePush, resubscribePush, pushStats, sendTestPush, drainPushOutboxSafe, batchSize
@@ -23,7 +23,7 @@ import { loadEventBefore, notifyEventSaved } from './eventNotify.js';
 import { drainTeamsSafe, drainTeamsAfterSafe, teamsStatus, notifyTeamsNow } from './teams.js';
 import { SUMMARY_TARGETS, markSummaryDirty, drainSummariesSafe, getReflectionSummary, regenerateReflectionSummary } from './reflectionSummary.js';
 import { getStorageUsage } from './storage.js';
-import { moveRecordToTrash, listTrash, restoreTrash, purgeTrash, purgeExpiredTrash, getTrashRow, TRASH_ADMIN_ONLY } from './trash.js';
+import { moveRecordToTrash, listTrash, restoreTrash, purgeTrash, purgeExpiredTrash, getTrashRow, isFileReferenced, TRASH_ADMIN_ONLY } from './trash.js';
 
 // リクエスト本文の上限。最大のものはファイルのアップロード(base64 で元の約 1.34 倍。上限は設定 file_max_mb)
 const MAX_REQUEST_BYTES = 28 * 1024 * 1024;
@@ -270,6 +270,20 @@ async function handlePost(env, ctx, request, body) {
       if (!(await checkAdmin(env, body.adminToken))) return { success: false, error: 'admin_required' };
       await appendAuditLog(env, 'deleteFile', body.driveId || '', body.adminToken, 'admin');
       return { success: await deleteFile(env, body.driveId || '') };
+    }
+    // 保存しなかったアップロードの実体を消す(メンバーも可)。画面がアップロード後に保存せず閉じたとき・競合で保存できなかったときに呼ぶ。
+    // deleteFile と違い、どのレコードからも・ゴミ箱のどの行からも参照されていないファイルだけを消す
+    // (参照されていれば消さずに deleted: false。保存済みのファイルを、キーを知っているメンバーが消せないように)。
+    // キーを知っていれば、まだどこにも保存されていない他人のアップロード直後のファイルも消せるが、
+    // キーはランダムで、アップロードした本人の画面にしか出ないので受け入れる。
+    if (action === 'discardUpload') {
+      const key = String(body.driveId || '');
+      // 形式の不正なキー(backups/ 配下など "/" を含むもの)は、参照の確認もせずに断る(deleteFile と同じ判定)
+      if (!isFileKey(key)) return { success: false, error: 'invalid_file' };
+      if (await isFileReferenced(env, key, '')) return { success: true, deleted: false };
+      await deleteFile(env, key);
+      await appendAuditLog(env, 'discardUpload', key, token, 'member');
+      return { success: true, deleted: true };
     }
 
     // --- ストレージの使用量(メンバーも可。数字だけで、中身は含まない) ---

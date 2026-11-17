@@ -152,6 +152,20 @@ test('Teams への通知: 新規も変更もボタンで送る(変更は差分�
     assert.equal(Object.keys(f3).filter(k => /\((追記|変更|削除)\)$/.test(k)).length, 1);
     assert.equal(received[received.length - 1].body.attachments[0].content.body[0].items[0].text, 'イベントの内容が変更されました');
 
+    // 新規の送信に失敗したら、送信待ち(pending)の行を残さない(残すと定期実行が後で自動で送り直す)。ボタンで送り直せる
+    const fid = 'ev_teams_f_' + Date.now();
+    ev = null;
+    await save({ ID: fid, Title: '新規の失敗', Category: 'normal', Date: '2099-11-07' });
+    failNext = 1;
+    r = await notify(fid);
+    assert.equal(r.error, 'teams_failed');
+    assert.equal((await status(fid)).state, 'none', '失敗した新規の行を pending で残さない');
+    assert.equal((await drain()).length, 0, '失敗のあと、定期実行で自動では送り直さない');
+    r = await notify(fid);
+    assert.deepEqual([r.success, r.sent, r.kind], [true, true, 'new']);
+    assert.equal((await status(fid)).state, 'sent');
+    await post({ action: 'delete', resource: 'events', token: member, id: fid });
+
     // 削除の取り消し(元の CreatedAt を持った再作成)は、新規として送らない
     const restoredId = 'ev_teams_r_' + Date.now();
     assert.equal((await post({ action: 'save', resource: 'events', token: member, item: { ID: restoredId, Title: '復元', Category: 'normal', Date: '2099-12-01', CreatedAt: '2026-01-01T00:00:00.000Z' } })).success, true);
