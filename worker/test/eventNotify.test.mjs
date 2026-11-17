@@ -2,7 +2,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { eventPushPayload, changedFields, formatDateJP, formatDateRange, eventDisplayName } from '../src/eventNotify.js';
+import { eventPushPayload, changedFields, formatDateJP, formatDateRange, eventDisplayName, isPastEvent } from '../src/eventNotify.js';
 
 const base = {
   ID: 'ev_1', Title: 'サイエンスショー', Category: 'normal', Date: '2026-11-03', DateEnd: '',
@@ -70,4 +70,17 @@ test('通知しない変更: 対象外の列、JSON の書き方だけの違い'
   assert.equal(changedFields(base, Object.assign({}, base, { PartsList: '[ { "name": "スライム", "presenters": ["山田"] } ]' })).length, 0);
   assert.equal(changedFields(base, Object.assign({}, base, { PartsList: '[{"name":"スライム","presenters":["佐藤"]}]' }))[0].key, 'parts');
   assert.equal(changedFields(base, Object.assign({}, base, { Location: ' ○○小学校 ' })).length, 0);   // 前後の空白だけ
+});
+
+test('過去のイベント: 終了日が今日より前のときだけ「過去」', () => {
+  assert.equal(isPastEvent({ Date: '2026-11-17' }, '2026-11-17'), false);   // 今日が終了日なら通知する
+  assert.equal(isPastEvent({ Date: '2026-11-16' }, '2026-11-17'), true);    // 終了日の翌日から通知しない
+  assert.equal(isPastEvent({ Date: '2026-11-10', DateEnd: '2026-11-17' }, '2026-11-17'), false);   // 複数日は DateEnd を見る
+  assert.equal(isPastEvent({ Date: '2026-11-10', DateEnd: '2026-11-16' }, '2026-11-17'), true);
+  assert.equal(isPastEvent({ Date: '2026-11-20' }, '2026-11-17'), false);
+  // 日付が空・不正なら過去ではない(今までどおり通知する)
+  assert.equal(isPastEvent({ Date: '' }, '2026-11-17'), false);
+  assert.equal(isPastEvent({}, '2026-11-17'), false);
+  assert.equal(isPastEvent({ Date: '未定' }, '2026-11-17'), false);
+  assert.equal(isPastEvent(null, '2026-11-17'), false);
 });

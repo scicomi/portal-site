@@ -8,6 +8,7 @@
 import { enqueuePush, cancelPush, hasPendingPush, pushEnabled } from './push.js';
 import { getConfig } from './config.js';
 import { parseJsonList } from './data.js';
+import { jstDate } from './util.js';
 
 export const NOTIFY_DELAY_SEC = 180;          // 保存してから送るまで(この間の保存し直しは 1 件にまとめる)
 const BASELINE_TTL_SEC = 600;                  // 「最初の保存の前の状態」を覚えておく時間(10 分以内の編集をまとめる)
@@ -116,6 +117,13 @@ export function eventPushPayload(ev, changes) {
   return { title: '内容が変わりました', body: name + ' / ' + fields.map(w => w.label(ev)).join('・'), url, tag };
 }
 
+// 終了日(DateEnd、無ければ Date)が today('YYYY-MM-DD'、日本時間)より前か。日付が空・不正なら「過去ではない」(今までどおり通知する)
+export function isPastEvent(ev, today) {
+  const end = s(ev && ev.DateEnd) || s(ev && ev.Date);
+  const m = /^\d{4}-\d{2}-\d{2}/.exec(end);
+  return !!m && m[0] < s(today);
+}
+
 // ---- 保存のあとに呼ぶ ----
 
 // ローカルの結合テストだけ、.dev.vars の PUSH_NOTIFY_DELAY_SEC で待ち時間を縮める(本番では設定しない)
@@ -150,6 +158,11 @@ export async function notifyEventSaved(env, created, before, saved) {
   const key = 'push_ev:' + id;
   const enqueue = payload => enqueuePush(env, 'events', payload, id, notifyDelaySec(env));
 
+  // 終わったイベントの記録や直しは知らせない。日付を過去に直した直後に、古い内容の通知が届かないよう、積み済みの分も取り消す
+  if (isPastEvent(saved, jstDate())) {
+    if (!created) await cancelPush(env, id);
+    return 0;
+  }
   if (created) {
     await putBaseline(env, key, { created: true });
     return enqueue(eventPushPayload(saved));

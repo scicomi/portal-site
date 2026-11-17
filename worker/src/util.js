@@ -1,6 +1,6 @@
 // 共通ユーティリティ
 
-export const CODE_VERSION = '2026-10-18-storage-4';
+export const CODE_VERSION = '2026-11-17-notify-past-1';
 
 const enc = new TextEncoder();
 
