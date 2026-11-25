@@ -872,21 +872,7 @@ async function downloadSlide(key) {
     const slide = getSlides(currentExp).find(s => slideKey(s) === key);
     const url = slide && safeHttpUrl(slide.url);
     if (!url) { toast('資料が見つかりません（すでに削除されています）', 'error'); return; }
-    const name = slide.name || '資料';
-    toast('ダウンロードを準備しています', 'info');
-    try {
-        const res = await fetch(url);
-        if (!res.ok) throw new Error('http_' + res.status);
-        const href = URL.createObjectURL(await res.blob());
-        const a = document.createElement('a');
-        a.href = href; a.download = name;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(href), 60000);
-    } catch (_) {
-        window.open(url, '_blank', 'noopener');
-    }
+    await downloadFile(url, slide.name || '資料');
 }
 
 function openSlideUpload() {

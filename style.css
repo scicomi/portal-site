@@ -835,6 +835,9 @@ textarea:focus {
     text-decoration: underline;
 }
 
+/* 備考のファイル一覧: ファイル名のリンクと「ダウンロード」を同じ行に並べる */
+.file-list-item { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
 .file-drop-zone {
     cursor: pointer;
 }
@@ -3834,6 +3837,10 @@ button.person-chip.is-link:focus-visible { outline: 2px solid var(--primary-colo
     color: var(--text-tertiary); font-size: 1rem; line-height: 1; min-width: 24px; min-height: 24px;
 }
 .doc-slot-btn:hover { color: var(--primary-color); }
+/* 指で押す端末では、ダウンロード・差し替え・削除の小さなボタンを 44px 以上にする */
+@media (hover: none) and (pointer: coarse) {
+    .doc-slot-btn, .detail-file-item .tbl-btn, .file-list-item .tbl-btn { min-width: var(--touch-min); min-height: var(--touch-min); }
+}
 .detail-file-field { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; border-radius: var(--radius-sm); }
 .doc-slot.is-dragover { border-color: var(--primary-color); border-style: solid; background: var(--primary-subtle); }
 .detail-file-field.is-dragover { outline: 2px dashed var(--primary-color); outline-offset: 2px; }

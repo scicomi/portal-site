@@ -493,6 +493,27 @@ function fileOpenUrl(url) {
   } catch (_) { return u; }
 }
 
+// ファイルを、表示せずに保存する。別のオリジンのファイルには <a download> が効かないので、取得して Blob から保存する。
+// 取得できないとき(通信エラー・外部リンクの CORS など)は、元のリンクを新しいタブで開く
+async function downloadFile(url, name) {
+  const href0 = safeHttpUrl(url);
+  if (!href0) { toast('ファイルが見つかりません', 'error'); return; }
+  toast('ダウンロードを準備しています', 'info');
+  try {
+    const res = await fetch(href0);
+    if (!res.ok) throw new Error('http_' + res.status);
+    const href = URL.createObjectURL(await res.blob());
+    const a = document.createElement('a');
+    a.href = href; a.download = name || 'ファイル';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(href), 60000);
+  } catch (_) {
+    window.open(href0, '_blank', 'noopener');
+  }
+}
+
 // 設定 site_links（JSON配列 [{label,url}]）を安全な配列へ正規化する。
 // 壊れた値・旧形式でもホームが落ちないよう、必ず配列を返し不正な行は落とす。
 function parseSiteLinks(raw) {

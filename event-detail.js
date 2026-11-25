@@ -682,6 +682,21 @@ function fileInputHtml(field, multiple) {
     return `<input type="file" class="hidden" data-ef-input data-field="${field}"${multiple ? ' multiple' : ''}>`;
 }
 
+// 「ダウンロード」ボタン(表示せずに保存)。リンク切れのファイルには出さない
+function downloadBtnHtml(field, f, i) {
+    if (!safeHttpUrl(f.url)) return '';
+    const name = escapeAttr(f.name || ('ファイル ' + (i + 1)));
+    return `<button type="button" class="tbl-btn" data-action="es-file-download" data-field="${field}" data-index="${i}" aria-label="${name}をダウンロード">ダウンロード</button> `;
+}
+
+// 「ダウンロード」を押したとき。表示している最新のイベントから、その項目のファイルを引く
+function downloadDetailFile(field, index) {
+    const ev = currentEvent();
+    const f = ev && Array.isArray(ev[field]) ? ev[field][index] : null;
+    if (!f) { toast('ファイルが見つかりません', 'error'); return; }
+    downloadFile(f.url, f.name || DETAIL_FILE_LABELS[field] || 'ファイル');
+}
+
 function detailFileLinkHtml(f, i) {
     const url = safeHttpUrl(f.url);
     const name = escapeHtml(f.name || ('ファイル ' + (i + 1)));
@@ -714,6 +729,7 @@ function docSlotHtml(ev, field) {
     return `<div class="doc-slot is-filled" data-drop-field="${field}">
         <span class="doc-slot-icon" aria-hidden="true">&#10003;</span>
         ${docSlotLabelHtml(f, label)}
+        ${safeHttpUrl(f.url) ? `<button type="button" class="doc-slot-btn" data-action="es-file-download" data-field="${field}" data-index="0" title="ダウンロード（表示せずに保存）" aria-label="${label}をダウンロード">&#11015;</button>` : ''}
         <button type="button" class="doc-slot-btn" data-action="es-file-pick" title="ファイルをドロップ、またはクリックで差し替え" aria-label="${label}を差し替え">&#8635;</button>
         <button type="button" class="doc-slot-btn" data-action="es-file-remove" data-field="${field}" data-index="0" title="削除" aria-label="${label}を削除">&times;</button>
         ${fileInputHtml(field, false)}</div>`;
@@ -723,7 +739,7 @@ function docSlotHtml(ev, field) {
 function detailFilesHtml(ev, field, multiple) {
     const files = Array.isArray(ev[field]) ? ev[field] : [];
     const items = files.map((f, i) =>
-        `<span class="detail-file-item">${detailFileLinkHtml(f, i)} <button type="button" class="tbl-btn tbl-btn-danger" data-action="es-file-remove" data-field="${field}" data-index="${i}">削除</button></span>`
+        `<span class="detail-file-item">${detailFileLinkHtml(f, i)} ${downloadBtnHtml(field, f, i)}<button type="button" class="tbl-btn tbl-btn-danger" data-action="es-file-remove" data-field="${field}" data-index="${i}">削除</button></span>`
     ).join('');
     const label = files.length ? (multiple ? '追加' : '差し替え') : 'アップロード';
     return `
@@ -873,7 +889,7 @@ function renderDetail() {
         const name = escapeHtml(f.name || ('ファイル ' + (i + 1)));
         const size = f.size ? ' (' + formatFileSize(f.size) + ')' : '';
         if (/^https?:\/\//i.test(url)) {
-            return `<a href="${escapeAttr(fileOpenUrl(url))}" target="_blank" rel="noopener" class="file-link">${name}${size}</a>`;
+            return `<span class="file-list-item"><a href="${escapeAttr(fileOpenUrl(url))}" target="_blank" rel="noopener" class="file-link">${name}${size}</a>${downloadBtnHtml('Files', f, i)}</span>`;
         }
         return `<span class="file-link text-hint">${name} (リンク切れ)</span>`;
     }).join('');
@@ -1205,6 +1221,7 @@ registerActions({
     'es-teams-send': el => sendTeamsNotify(el.dataset.id),
     'es-file-pick': el => el.closest('[data-drop-field]').querySelector('[data-ef-input]').click(),
     'es-file-remove': el => removeDetailFile(el.dataset.field, Number(el.dataset.index)),
+    'es-file-download': el => downloadDetailFile(el.dataset.field, Number(el.dataset.index)),
     'es-goto-event': el => gotoEvent(el.dataset.id),
     'es-select-occ': el => selectOccurrence(el.dataset.id || el.value),   // 開催回プルダウンは value（data-id でも受け付ける）
     'es-open-occ': el => openOccurrence(el.dataset.id),
