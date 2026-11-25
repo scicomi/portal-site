@@ -188,6 +188,10 @@ async function handlePost(env, ctx, request, body) {
       if (!res) return { success: false, error: 'unknown resource: ' + resource };
       // adminOnly: 閲覧も管理者のみ(パスワード一覧) / adminWrite: 閲覧はメンバーも可で、書き込みだけ管理者のみ(ガイド)
       if ((res.adminOnly || res.adminWrite) && !(await checkAdmin(env, body.adminToken))) return { success: false, error: 'admin_required' };
+      // members の Role は管理者だけが変更できる(メンバーが自分や他人の役職を書き換えるのを防ぐ)
+      if (resource === 'members' && body.item && body.item.Role !== undefined) {
+        if (!(await checkAdmin(env, body.adminToken))) delete body.item.Role;
+      }
       // イベントの通知の判定用に、保存前の行を読んでおく(新規なら null)
       const eventBefore = resource === 'events' && pushEnabled(env) && body.item ? await loadEventBefore(env, body.item.ID) : null;
       let saved;

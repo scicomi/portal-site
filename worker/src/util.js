@@ -8,7 +8,8 @@ const enc = new TextEncoder();
 
 function isAllowedOrigin(origin, env) {
   if (!origin) return false;
-  if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) return true;
+  // localhost は開発時のみ許可(本番では DEV_MODE を設定しない)
+  if (env.DEV_MODE === 'true' && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) return true;
   const list = String(env.ALLOWED_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean);
   return list.indexOf(origin) >= 0;
 }
