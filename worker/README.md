@@ -26,6 +26,7 @@ npm run db:migrate:local
 NEW_PASSWORD=test-member-pw node scripts/set-password.mjs member --local   # テスト用の値(10 文字以上)
 NEW_PASSWORD=test-admin-pw  node scripts/set-password.mjs admin  --local
 node scripts/gen-vapid.mjs --local                                       # プッシュ通知のローカル用の鍵(.dev.vars に書く)
+echo DEV_MODE=true >> .dev.vars                                            # ローカルからの CORS を許可する(本番には設定しない)
 echo PUSH_ALLOW_LOCAL_ENDPOINT=true >> .dev.vars                          # 通知のテストで 127.0.0.1 を宛先に使う
 echo PUSH_NOTIFY_DELAY_SEC=0 >> .dev.vars                                 # イベントの通知を待たずに送る(本番は約 3 分待つ)
 npm run dev            # http://127.0.0.1:8787
@@ -43,6 +44,7 @@ $env:NEW_PASSWORD='test-member-pw'; node scripts/set-password.mjs member --local
 $env:NEW_PASSWORD='test-admin-pw';  node scripts/set-password.mjs admin  --local
 Remove-Item Env:NEW_PASSWORD
 node scripts/gen-vapid.mjs --local
+Add-Content .dev.vars 'DEV_MODE=true'                                     # ローカルからの CORS を許可する(本番には設定しない)
 Add-Content .dev.vars 'PUSH_ALLOW_LOCAL_ENDPOINT=true'
 Add-Content .dev.vars 'PUSH_NOTIFY_DELAY_SEC=0'
 npm run dev            # http://127.0.0.1:8787
