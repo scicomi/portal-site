@@ -1,0 +1,84 @@
+/* ホームに住みついている実験用ねずみ(mouse.js)。セリフは config.js の CONFIG.MOUSE。
+   キャラの色は固定(白い体と濃い線のセットなので、ダークテーマでも変えない)。吹き出しだけテーマに従う。 */
+.sc-mouse {
+    position: fixed; left: 0; top: 0;
+    width: 84px; height: 84px;
+    z-index: 150;   /* ヘッダー(--z-sticky)より上、ダイアログ(--z-modal)・トーストより下 */
+    will-change: transform;
+}
+.sc-mouse[hidden] { display: none; }
+.sc-mouse-btn {
+    display: block; width: 100%; height: 100%;
+    margin: 0; padding: 0; border: 0; background: none;
+    border-radius: 50%; cursor: grab;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: none;   /* 指でつかんで動かせるように、ここだけはスクロールさせない */
+    user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+.sc-mouse.is-drag .sc-mouse-btn { cursor: grabbing; }
+.sc-mouse-btn:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+.sc-mouse-fig { display: block; width: 100%; height: 100%; overflow: visible; }
+
+/* --- 吹き出し --- */
+.sc-mouse-bubble {
+    position: absolute; bottom: calc(100% + 8px); left: 50%;
+    transform: translateX(-50%);
+    width: max-content; max-width: min(240px, calc(100vw - 24px));
+    padding: 8px 12px;
+    background: var(--surface); color: var(--text-color);
+    border: 1px solid var(--border-color); border-radius: var(--radius-md);
+    box-shadow: var(--shadow-md);
+    font-size: 13px; line-height: 1.6;
+    --tail-x: 50%;
+}
+.sc-mouse-bubble[hidden] { display: none; }
+.sc-mouse-bubble::after {
+    content: ''; position: absolute; left: var(--tail-x); bottom: -6px;
+    width: 10px; height: 10px; margin-left: -5px;
+    background: var(--surface);
+    border-right: 1px solid var(--border-color); border-bottom: 1px solid var(--border-color);
+    transform: rotate(45deg);
+}
+.sc-mouse-bubble.is-left  { left: 0; transform: none; --tail-x: 42px; }
+.sc-mouse-bubble.is-right { left: auto; right: 0; transform: none; --tail-x: calc(100% - 42px); }
+.sc-mouse-bubble.is-below { bottom: auto; top: calc(100% + 8px); }
+.sc-mouse-bubble.is-below::after { bottom: auto; top: -6px; transform: rotate(225deg); }
+
+/* --- 顔の出し分け(起きている / 寝ている) --- */
+.sc-mouse .m-eye-closed, .sc-mouse .m-zzz { display: none; }
+.sc-mouse.is-sleep .m-eye-open { display: none; }
+.sc-mouse.is-sleep .m-eye-closed, .sc-mouse.is-sleep .m-zzz { display: block; }
+.sc-mouse.is-roll .m-body, .sc-mouse.is-roll .m-zzz { display: none; }   /* 転がるときは顔だけ */
+
+/* --- 動き --- */
+.m-all { animation: m-bob 2.4s ease-in-out infinite; }
+.is-sleep .m-all { animation-duration: 4.5s; }
+.is-walk .m-all { animation: m-bob .36s ease-in-out infinite; }
+.is-roll .m-all, .is-spin .m-all { animation: none; }
+.m-ear { transform-box: fill-box; transform-origin: 50% 100%; animation: m-ear 3.5s ease-in-out infinite; }
+.is-sleep .m-ear, .is-roll .m-ear, .is-spin .m-ear { animation: none; }
+.m-zzz { animation: m-float 2.4s ease-in-out infinite; }
+.is-walk .m-foot-l { animation: m-step .36s ease-in-out infinite; }
+.is-walk .m-foot-r { animation: m-step .36s ease-in-out infinite .18s; }
+.sc-mouse.is-hop .sc-mouse-btn { animation: m-hop .4s ease-out; }
+/* つかまれているとき: 体がぶらんと揺れて、足をばたばたさせる */
+.is-drag .m-all { animation: none; }
+.is-drag .m-body { transform-box: fill-box; transform-origin: 50% 0; animation: m-dangle .5s ease-in-out infinite alternate; }
+.is-drag .m-foot-l { animation: m-step .25s ease-in-out infinite; }
+.is-drag .m-foot-r { animation: m-step .25s ease-in-out infinite .12s; }
+@keyframes m-dangle { from { transform: rotate(-6deg) translateY(4px); } to { transform: rotate(6deg) translateY(4px); } }
+@keyframes m-bob   { 50% { transform: translateY(-2.5px); } }
+@keyframes m-ear   { 0%, 80%, 100% { transform: rotate(0); } 88% { transform: rotate(-12deg); } 94% { transform: rotate(6deg); } }
+@keyframes m-float { 50% { transform: translateY(-4px); } }
+@keyframes m-step  { 50% { transform: translateY(-5px); } }
+@keyframes m-hop   { 40% { transform: translateY(-14px); } }
+
+/* 動きを減らす設定: 歩かず、揺れない(クリックで吹き出しだけ出る) */
+@media (prefers-reduced-motion: reduce) {
+    .m-all, .m-ear, .m-zzz, .m-body, .m-foot-l, .m-foot-r { animation: none !important; }
+    .sc-mouse.is-hop .sc-mouse-btn { animation: none; }
+}
+@media (max-width: 600px) {
+    .sc-mouse { width: 72px; height: 72px; }
+}
+@media print { .sc-mouse { display: none; } }

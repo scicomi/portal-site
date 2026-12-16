@@ -777,6 +777,7 @@ function renderHeader(activePage) {
             }
             <button type="button" class="account-menu-item hidden" role="menuitem" data-account="push" id="account-push-btn">通知</button>
             <button type="button" class="account-menu-item" role="menuitem" data-account="theme" id="account-theme-btn">表示: ${window.SciTheme ? SciTheme.labels[SciTheme.get()] : '自動'}</button>
+            <button type="button" class="account-menu-item hidden" role="menuitem" data-account="mouse" id="account-mouse-btn">ねずみを隠す</button>
             <button type="button" class="account-menu-item account-menu-danger" role="menuitem" data-account="logout">ログアウト</button>
           </div>
         </div>
@@ -845,6 +846,7 @@ function bindAccountMenu(header) {
     btn.setAttribute('aria-expanded', 'true');
     refreshAccountName();
     if (typeof refreshPushMenuItem === 'function') refreshPushMenuItem();   // pwa.js
+    if (window.SciMouse) SciMouse.refreshMenuItem();   // mouse.js(ホームだけ。他のページでは項目は隠れたまま)
   });
   menu.addEventListener('click', e => {
     e.stopPropagation();
@@ -853,6 +855,10 @@ function bindAccountMenu(header) {
     const act = item.dataset.account;
     if (act === 'theme') {   // 自動 → ライト → ダーク。メニューは開いたままにして結果を見られるようにする
       if (window.SciTheme) { SciTheme.set(SciTheme.next()); item.textContent = '表示: ' + SciTheme.labels[SciTheme.get()]; }
+      return;
+    }
+    if (act === 'mouse') {   // ホームのねずみを隠す / 呼ぶ。メニューは開いたままにして結果を見られるようにする
+      if (window.SciMouse) item.textContent = SciMouse.toggle();
       return;
     }
     if (act === 'logout') { handleLogout(item); return; }   // 2回押しで実行。確認中はメニューを開いたままにする
