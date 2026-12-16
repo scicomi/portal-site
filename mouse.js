@@ -2,13 +2,15 @@
  * 実験用ねずみ「ゴーグルねずみ」(全ページに出る飾り)
  *
  * - 最初は画面の右下(スマホ幅では左下)で寝ている。画面を触る・クリックすると起きる
- * - 起きている間は、画面全体を歩く / 顔だけになって転がる / その場でくるっと回る
+ * - 起きている間は、30〜60 秒に 1 回、近くを歩く / 顔だけになって転がる / その場でくるっと回る。
+ *   画面を触っている間(最後の操作から 6 秒)は動かず、カーソルの近くと画面の中央には自分から行かない
+ * - アカウントメニューで「動く / 寝てるだけ / 隠す」を切り替えられる(寝てるだけ: 自分では動かず、クリックしたときだけ起きて話す)
  * - クリックすると豆知識をしゃべる。1.8 秒以内に 5 回押すとびっくりして回る(回っている間のクリックは無視する)
  * - つかんでドラッグすると、好きな場所へ動かせる
  * - 60 秒さわらないと、その場で寝る
  * - 位置と寝起きは localStorage に覚えて、ページを移っても同じ場所から始める(端末の表示設定。ログアウトでは消さない)
  * - 入力欄に文字を打っているときは動かない。「動きを減らす」設定のときは歩かない
- * - アカウントメニューの「ねずみを隠す」で消せる(端末ごとに覚える。app.js の account-mouse-btn)
+ * - 3 段階の切り替えは端末ごとに覚える(app.js の account-mouse-btn)
  *
  * セリフは config.js の CONFIG.MOUSE(ここは動きだけ)。見た目は mouse.css、いじってよい数値は下の定数。
  * API・DB・Worker は使わない。
@@ -19,14 +21,20 @@
 
   // ===== いじってよい数値 =====
   const IDLE_SLEEP_MS = 60 * 1000;          // 何も触られなかったら寝るまでの時間
-  const ACT_MIN_MS = 9000;                  // 起きている間、次の動きまでの待ち時間(最短)
-  const ACT_MAX_MS = 20000;                 //   〃(最長)
+  const ACT_MIN_MS = 30000;                 // 起きている間、次の動きまでの待ち時間(最短)
+  const ACT_MAX_MS = 60000;                 //   〃(最長)
+  const QUIET_MS = 6000;                    // 画面を触っている間(最後の操作からこの時間)は動かない。静かになってから動く
+  const PTR_AVOID = 200;                    // カーソルのこの近く(px)には、自分から行かない
+  const CENTER_W = 0.5, CENTER_H = 0.5;     // 画面の中央のこの割合の領域には、自分から行かない(読んでいる所を隠さないため)
+  const WALK_MIN = 40, WALK_MAX = 130;      // 1 回に歩く距離の範囲(px)
+  const ROLL_MIN = 60, ROLL_MAX = 170;      // 1 回に転がる距離の範囲(px)
   const WALK_SPEED = 80;                    // 歩く速さ(px/秒)
   const ROLL_SPEED = 230;                   // 転がる速さ(px/秒)
   const SPIN_MS = 1100;                     // その場でくるっと回る時間
   const SPIN_TURNS = 2;                     // 回る回数
   const MARGIN = 8;                         // 画面の端に寄れる限界
-  const HIDE_KEY = 'scicomi_mouse_hidden';  // 「隠す」を覚える localStorage のキー(端末の表示設定。ログアウトでは消さない)
+  const MODE_KEY = 'scicomi_mouse_mode';    // 動く('active')/ 寝てるだけ('calm')/ 隠す('hidden')を覚える localStorage のキー(端末の表示設定。ログアウトでは消さない)
+  const HIDE_KEY = 'scicomi_mouse_hidden';  // 以前の「隠す」だけのキー(あれば 'hidden' として引き継いで消す)
   const STATE_KEY = 'scicomi_mouse_state';  // 位置と寝起きを覚えるキー(同上)
   const DRAG_THRESHOLD = 6;                 // これ以上動かしたらクリックではなくドラッグ(px)
   const STARTLE_CLICKS = 5;                 // 連打とみなす回数
@@ -83,6 +91,8 @@
   let flip = 1, rot = 0, ball = 0, yOff = 0, spinT = 0;
   let startled = false;           // 連打でびっくりして回っている間。この間のクリックは無視する
   let drag = null;                // つかんでいる間の情報
+  let pref = 'active';            // 表示のモード: active(動く)/ calm(寝てるだけ)/ hidden(隠す)
+  let ptr = null;                 // 最後に見たカーソル(指)の位置 [x, y]
   let suppressClick = false;      // ドラッグの後に出るクリックを無視する
   let onArrive = null;
   let lastPoke = Date.now();
@@ -100,14 +110,22 @@
   const restSpot = () => [innerWidth <= 600 ? 14 : innerWidth - size() - 14, innerHeight - size() - 10];
   const clampX = v => Math.max(MARGIN, Math.min(v, innerWidth - size() - MARGIN));
   const clampY = v => Math.max(MARGIN, Math.min(v, innerHeight - size() - MARGIN));
-  function randomSpot(minDist) {
-    const s = size(), w = Math.max(0, innerWidth - s - MARGIN * 2), h = Math.max(0, innerHeight - s - MARGIN * 2);
-    let p = [MARGIN, MARGIN];
-    for (let i = 0; i < 8; i++) {
-      p = [MARGIN + Math.random() * w, MARGIN + Math.random() * h];
-      if (Math.hypot(p[0] - x, p[1] - y) >= minDist) break;
+  // 今いる場所から minDist〜maxDist px 離れた、画面内の点を選ぶ(1 回の移動を短くするため、全画面からは選ばない)。
+  // 候補を 16 個出し、「カーソルの近くでなく、画面の中央でもない」ものをランダムに選ぶ。全部だめなら、中央から遠いものを選ぶ。
+  function randomSpot(minDist, maxDist) {
+    const s = size();
+    let best = null, bestScore = -Infinity;
+    for (let i = 0; i < 16; i++) {
+      const a = Math.random() * Math.PI * 2, d = minDist + Math.random() * (maxDist - minDist);
+      const p = [clampX(x + Math.cos(a) * d), clampY(y + Math.sin(a) * d)];
+      if (Math.hypot(p[0] - x, p[1] - y) < minDist * 0.7) continue;   // 画面の端で潰れて近すぎる候補は捨てる
+      const cx = p[0] + s / 2, cy = p[1] + s / 2;
+      const c = Math.max(Math.abs(cx - innerWidth / 2) / (innerWidth * CENTER_W / 2), Math.abs(cy - innerHeight / 2) / (innerHeight * CENTER_H / 2));   // 1 未満なら中央の領域の中
+      const nearPtr = ptr && Math.hypot(cx - ptr[0], cy - ptr[1]) < PTR_AVOID;
+      const score = (c >= 1 ? 100 : c * 10) - (nearPtr ? 1000 : 0) + Math.random();
+      if (score > bestScore) { bestScore = score; best = p; }
     }
-    return p;
+    return best || [x, y];
   }
 
   // ===== 描画 =====
@@ -260,20 +278,21 @@
   function poke() {   // 画面が触られた
     lastPoke = Date.now();
     sleepPending = false;
-    wake(false);
+    if (pref !== 'calm') wake(false);   // 「寝てるだけ」のときは、画面を触っても起きない(クリック・ドラッグで起きる)
   }
 
   // ===== ときどき動く =====
-  function scheduleAct() {
+  function scheduleAct(ms) {
     clearTimeout(actT);
-    actT = setTimeout(act, ACT_MIN_MS + Math.random() * (ACT_MAX_MS - ACT_MIN_MS));
+    actT = setTimeout(act, ms || ACT_MIN_MS + Math.random() * (ACT_MAX_MS - ACT_MIN_MS));
   }
   function act() {
+    if (Date.now() - lastPoke < QUIET_MS) { scheduleAct(4000); return; }   // 画面を触っている間は動かない。静かになってから
     scheduleAct();
-    if (root.hidden || asleep || talking || drag || mode !== 'idle' || document.hidden || reduceMq.matches || typing()) return;
+    if (pref !== 'active' || root.hidden || asleep || talking || drag || mode !== 'idle' || document.hidden || reduceMq.matches || typing()) return;
     const r = Math.random();
-    if (r < 0.45) { const p = randomSpot(160); startWalk(p[0], p[1]); }
-    else if (r < 0.8) { const p = randomSpot(200); startRoll(p[0], p[1]); }
+    if (r < 0.45) { const p = randomSpot(WALK_MIN, WALK_MAX); startWalk(p[0], p[1]); }
+    else if (r < 0.8) { const p = randomSpot(ROLL_MIN, ROLL_MAX); startRoll(p[0], p[1]); }
     else startSpin();
   }
 
@@ -355,9 +374,13 @@
 
   let lastMove = 0;
   ['pointerdown', 'keydown', 'wheel', 'touchstart'].forEach(ev =>
-    document.addEventListener(ev, e => { if (!root.contains(e.target)) poke(); else lastPoke = Date.now(); }, { passive: true, capture: true }));
+    document.addEventListener(ev, e => {
+      if (e.clientX != null) ptr = [e.clientX, e.clientY];   // タッチ操作では pointermove が出ないことがあるので、押した位置も覚える
+      if (!root.contains(e.target)) poke(); else lastPoke = Date.now();
+    }, { passive: true, capture: true }));
   document.addEventListener('scroll', poke, { passive: true, capture: true });
-  document.addEventListener('pointermove', () => {
+  document.addEventListener('pointermove', e => {
+    ptr = [e.clientX, e.clientY];
     const t = Date.now();
     if (t - lastMove > 500) { lastMove = t; poke(); }
   }, { passive: true });
@@ -394,21 +417,26 @@
   window.addEventListener('pagehide', saveState);
   document.addEventListener('visibilitychange', () => { if (document.hidden) saveState(); });
 
-  // ===== 隠す / 呼ぶ(アカウントメニュー) =====
-  function setHidden(h) {
-    root.hidden = h;
-    try { if (h) localStorage.setItem(HIDE_KEY, '1'); else localStorage.removeItem(HIDE_KEY); } catch (e) { /* 保存できなくても、この画面では効く */ }
-    if (h) { hideBubble(); stopMove(); return; }
-    x = clampX(x); y = clampY(y);   // 隠した場所のまま、寝た状態で戻る
+  // ===== 動く / 寝てるだけ / 隠す(アカウントメニュー。押すたびに順に切り替える) =====
+  const PREF_ORDER = ['active', 'calm', 'hidden'];
+  const PREF_LABEL = { active: '動く', calm: '寝てるだけ', hidden: '隠す' };
+  function setPref(p) {
+    pref = p;
+    try { localStorage.setItem(MODE_KEY, p); } catch (e) { /* 保存できなくても、この画面では効く */ }
+    root.hidden = p === 'hidden';
+    if (p === 'hidden') { hideBubble(); stopMove(); return; }
+    x = clampX(x); y = clampY(y);   // 今の場所のまま、寝た状態で戻る
+    if (mode !== 'idle') stopMove();
+    hideBubble();
     asleep = true; sleepPending = false;
     root.classList.add('is-sleep');
     lastPoke = Date.now();
     render();
     saveState();
   }
-  const menuLabel = () => (root.hidden ? 'ねずみを呼ぶ' : 'ねずみを隠す');
+  const menuLabel = () => 'ねずみ: ' + PREF_LABEL[pref];
   window.SciMouse = {
-    toggle() { setHidden(!root.hidden); return menuLabel(); },
+    cycle() { setPref(PREF_ORDER[(PREF_ORDER.indexOf(pref) + 1) % PREF_ORDER.length]); return menuLabel(); },
     refreshMenuItem() {   // app.js がメニューを開くたびに呼ぶ。ホーム以外にはこの関数が無いので、項目は出ない
       const b = document.getElementById('account-mouse-btn');
       if (!b) return;
@@ -418,15 +446,19 @@
   };
 
   // ===== 起動 =====
-  let hidden = false;
-  try { hidden = localStorage.getItem(HIDE_KEY) === '1'; } catch (e) { /* 読めなければ表示 */ }
-  root.hidden = hidden;
+  try {
+    let m = localStorage.getItem(MODE_KEY);
+    if (!m && localStorage.getItem(HIDE_KEY) === '1') { m = 'hidden'; localStorage.setItem(MODE_KEY, m); }   // 以前の「隠す」を引き継ぐ
+    localStorage.removeItem(HIDE_KEY);
+    if (PREF_ORDER.indexOf(m) >= 0) pref = m;
+  } catch (e) { /* 読めなければ「動く」 */ }
+  root.hidden = pref === 'hidden';
   const saved = loadState();
-  if (saved) {   // 前のページで覚えた場所から始める。起きていて 1 分以内なら、起きたまま
+  if (saved) {   // 前のページで覚えた場所から始める。起きていて 1 分以内なら、起きたまま(「寝てるだけ」のときは、いつも寝て始める)
     x = clampX(saved.fx * (innerWidth - size()));
     y = clampY(saved.fy * (innerHeight - size()));
     flip = saved.flip < 0 ? -1 : 1;
-    if (!saved.asleep && Date.now() - saved.t < IDLE_SLEEP_MS) {
+    if (pref === 'active' && !saved.asleep && Date.now() - saved.t < IDLE_SLEEP_MS) {
       asleep = false;
       root.classList.remove('is-sleep');
     }

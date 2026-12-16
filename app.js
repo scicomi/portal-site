@@ -777,7 +777,7 @@ function renderHeader(activePage) {
             }
             <button type="button" class="account-menu-item hidden" role="menuitem" data-account="push" id="account-push-btn">通知</button>
             <button type="button" class="account-menu-item" role="menuitem" data-account="theme" id="account-theme-btn">表示: ${window.SciTheme ? SciTheme.labels[SciTheme.get()] : '自動'}</button>
-            <button type="button" class="account-menu-item hidden" role="menuitem" data-account="mouse" id="account-mouse-btn">ねずみを隠す</button>
+            <button type="button" class="account-menu-item hidden" role="menuitem" data-account="mouse" id="account-mouse-btn">ねずみ</button>
             <button type="button" class="account-menu-item account-menu-danger" role="menuitem" data-account="logout">ログアウト</button>
           </div>
         </div>
@@ -857,8 +857,8 @@ function bindAccountMenu(header) {
       if (window.SciTheme) { SciTheme.set(SciTheme.next()); item.textContent = '表示: ' + SciTheme.labels[SciTheme.get()]; }
       return;
     }
-    if (act === 'mouse') {   // ホームのねずみを隠す / 呼ぶ。メニューは開いたままにして結果を見られるようにする
-      if (window.SciMouse) item.textContent = SciMouse.toggle();
+    if (act === 'mouse') {   // ねずみの「動く / 寝てるだけ / 隠す」を順に切り替える。メニューは開いたままにして結果を見られるようにする
+      if (window.SciMouse) item.textContent = SciMouse.cycle();
       return;
     }
     if (act === 'logout') { handleLogout(item); return; }   // 2回押しで実行。確認中はメニューを開いたままにする
