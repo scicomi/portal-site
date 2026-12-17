@@ -7,6 +7,7 @@
 
 import { getConfigInt, FILE_MAX_MB_LIMIT, DEFAULT_CONFIG } from './config.js';
 import { corsHeaders, ApiError } from './util.js';
+import { checkAdmin } from './auth.js';
 
 // base64 のアップロードの上限(MB)。base64 で約 1.34 倍になっても、index.js の MAX_REQUEST_BYTES(28MB)に収まる値
 const LEGACY_UPLOAD_MAX_MB = 20;
@@ -31,10 +32,13 @@ function storedFile(request, name, key, size) {
   return { name, url: origin + '/files/' + key, driveId: key, size, uploadedAt: new Date().toISOString() };
 }
 
-function putOptions(name, mimeType) {
+// isPrivate: 管理者だけが見られるファイル(パスワード一覧の写真など)。customMetadata.private = '1' を付ける
+function putOptions(name, mimeType, isPrivate) {
+  const customMetadata = { name: encodeURIComponent(String(name)).slice(0, 500) };
+  if (isPrivate) customMetadata.private = '1';
   return {
     httpMetadata: { contentType: safeMimeType(mimeType) },
-    customMetadata: { name: encodeURIComponent(String(name)).slice(0, 500) }
+    customMetadata
   };
 }
 
@@ -86,7 +90,7 @@ export async function uploadFileRaw(env, request) {
   const { readable, writable } = new FixedLengthStream(length);
   const piping = request.body.pipeTo(writable);
   try {
-    await env.FILES.put(key, readable, putOptions(name, request.headers.get('Content-Type')));
+    await env.FILES.put(key, readable, putOptions(name, request.headers.get('Content-Type'), request.headers.get('X-File-Private') === '1'));
     await piping;
   } catch (e) {
     piping.catch(() => {});
@@ -107,7 +111,20 @@ export async function deleteFile(env, key) {
   return true;
 }
 
+// パスワード一覧(passwords)とそのゴミ箱の行が、このファイルを参照しているか。
+// 参照されているファイル(QR コード・スクリーンショットなど)は、アップロード時に private の印が付いていない古いものも含めて、
+// 管理者だけが見られるようにするために使う。キーは推測されにくいランダムな値なので、文字列に含まれるかで判定する(trash.js の isFileReferenced と同じ考え方)
+async function isPasswordFile(env, key) {
+  const hit = await env.DB.prepare(
+    'SELECT 1 FROM passwords WHERE instr("Photos", ?1) > 0 ' +
+    "UNION ALL SELECT 1 FROM trash WHERE Resource = 'passwords' AND instr(Payload, ?1) > 0 LIMIT 1"
+  ).bind(key).first();
+  return !!hit;
+}
+
 // GET /files/<key>
+// 通常のファイルはログイン不要で見られる。private のファイル(アップロード時の印、またはパスワード一覧が参照しているもの)は、
+// Authorization: Bearer <管理者トークン> が無ければ 404 を返す(存在も明かさない)。
 export async function serveFile(env, request) {
   const cors = corsHeaders(request, env);
   let key;
@@ -120,6 +137,15 @@ export async function serveFile(env, request) {
   const obj = await env.FILES.get(key);
   if (!obj) return new Response('Not Found', { status: 404, headers: cors });
 
+  const isPrivate = !!(obj.customMetadata && obj.customMetadata.private === '1') || await isPasswordFile(env, key);
+  if (isPrivate) {
+    const m = /^Bearer\s+(\S+)$/.exec(request.headers.get('Authorization') || '');
+    if (!m || !(await checkAdmin(env, m[1]))) {
+      if (obj.body) await obj.body.cancel();
+      return new Response('Not Found', { status: 404, headers: cors });
+    }
+  }
+
   const name = (obj.customMetadata && obj.customMetadata.name) ? obj.customMetadata.name : encodeURIComponent(key);
   // 画像・PDF・動画・音声・テキストだけをブラウザ内表示にする。HTML/SVG など、スクリプトを含み得る形式は
   // 必ずダウンロード扱いにして、アップロードされたファイルがこのオリジン上で実行されないようにする。
@@ -130,7 +156,8 @@ export async function serveFile(env, request) {
   headers.set('Content-Type', inlineSafe ? type : 'application/octet-stream');
   headers.set('Content-Length', String(obj.size));
   headers.set('Content-Disposition', (inlineSafe ? 'inline' : 'attachment') + "; filename*=UTF-8''" + name);
-  headers.set('Cache-Control', 'public, max-age=31536000, immutable');   // キーは内容ごとに一意なので長期キャッシュ可
+  // キーは内容ごとに一意なので長期キャッシュ可。private は共有キャッシュにも端末にも残さない
+  headers.set('Cache-Control', isPrivate ? 'private, no-store' : 'public, max-age=31536000, immutable');
   headers.set('X-Content-Type-Options', 'nosniff');
   headers.set('ETag', obj.httpEtag);
   return new Response(request.method === 'HEAD' ? null : obj.body, { headers });

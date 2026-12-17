@@ -268,6 +268,14 @@ const api = {
     return res.item;
   },
 
+  // 管理者だけが見られるファイル(パスワード一覧の写真)を、管理者トークン付きで取得して、表示用の blob: URL にして返す。
+  // <img src> や <a href> は Authorization ヘッダーを付けられないので、fetch で取る。使い終わったら URL.revokeObjectURL で解放する。
+  async fetchPrivateFileUrl(url) {
+    const res = await fetch(url, { headers: { Authorization: 'Bearer ' + this.getAdminToken() }, cache: 'no-store', referrerPolicy: 'no-referrer' });
+    if (!res.ok) throw new Error('private file fetch failed: ' + res.status);
+    return URL.createObjectURL(await res.blob());
+  },
+
   // ファイルを 1 つアップロードする。本文にファイルそのものを入れて POST /upload に送る(base64 にしないので、
   // 大きいファイルも送れる。上限はサーバーの設定 file_max_mb)。進み具合は onProgress(0〜1)で受け取れる。
   // fetch は送信の進み具合を取れないので XMLHttpRequest を使う。失敗の扱いは _postOnce と同じ。
@@ -283,6 +291,7 @@ const api = {
       xhr.setRequestHeader('Authorization', 'Bearer ' + this.getToken());
       xhr.setRequestHeader('X-File-Name', encodeURIComponent(file.name || 'file'));
       xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
+      if (opts && opts.private) xhr.setRequestHeader('X-File-Private', '1');   // 管理者だけが見られるファイルにする(パスワード一覧の写真)
       if (onProgress && xhr.upload) {
         xhr.upload.onprogress = ev => { if (ev.lengthComputable && ev.total > 0) onProgress(ev.loaded / ev.total); };
       }

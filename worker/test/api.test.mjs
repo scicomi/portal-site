@@ -721,13 +721,60 @@ test('ファイル: 保存しなかったアップロードはメンバーが消
 });
 
 // POST /upload: 本文がファイルそのもの(base64 にしない)。トークンは Authorization、名前は X-File-Name
-function rawUpload(body, { token, name, rawName, type } = {}) {
+function rawUpload(body, { token, name, rawName, type, isPrivate } = {}) {
   const h = { 'Content-Type': type || 'application/octet-stream' };
+  if (isPrivate) h['X-File-Private'] = '1';
   if (token !== undefined) h.Authorization = 'Bearer ' + token;
   if (name !== undefined) h['X-File-Name'] = encodeURIComponent(name);
   if (rawName !== undefined) h['X-File-Name'] = rawName;
   return fetch(BASE + '/upload', { method: 'POST', headers: h, body }).then(r => r.json());
 }
+
+test('ファイル(private): パスワード一覧の写真は、管理者トークンが無ければ見えない(印付きのアップロードも、既存のファイルが参照された場合も)', async () => {
+  const local = u => u.replace(/^https?:\/\/[^/]+/, BASE);
+  const get = (u, tok) => fetch(local(u), tok ? { headers: { Authorization: 'Bearer ' + tok } } : {});
+
+  // (a) X-File-Private の印を付けてアップロードしたファイル: 管理者トークンだけが読める
+  const bytes = Buffer.from('private-bytes');
+  const up = await rawUpload(bytes, { token: member, name: 'qr.png', type: 'image/png', isPrivate: true });
+  assert.equal(up.success, true);
+  assert.equal((await get(up.file.url)).status, 404);              // 認証なし
+  assert.equal((await get(up.file.url, member)).status, 404);      // 一般トークン
+  assert.equal((await get(up.file.url, 'x.y')).status, 404);       // でたらめ
+  const ok = await get(up.file.url, admin);
+  assert.equal(ok.status, 200);
+  assert.deepEqual(Buffer.from(await ok.arrayBuffer()), bytes);
+  assert.equal(ok.headers.get('cache-control'), 'private, no-store');
+
+  // (b) 印なしでアップロード済みの(古い)ファイルを、パスワード一覧の写真にすると、その時点から管理者だけになる
+  const old = await rawUpload(Buffer.from('legacy'), { token: member, name: 'old.png', type: 'image/png' });
+  assert.equal((await get(old.file.url)).status, 200);
+  assert.match((await get(old.file.url)).headers.get('cache-control'), /public/);
+  const pwId = 'pw_priv_' + Date.now();
+  const photos = JSON.stringify([{ name: 'old.png', url: old.file.url, driveId: old.file.driveId }]);
+  assert.equal((await post({ action: 'save', resource: 'passwords', token: adminMember, adminToken: admin, item: { ID: pwId, SiteName: '写真テスト', Photos: photos } })).success, true);
+  assert.equal((await get(old.file.url)).status, 404);
+  assert.equal((await get(old.file.url, member)).status, 404);
+  assert.equal((await get(old.file.url, admin)).status, 200);
+
+  // (c) 削除してゴミ箱に入っても、管理者だけのまま
+  assert.equal((await post({ action: 'delete', resource: 'passwords', token: adminMember, adminToken: admin, id: pwId })).success, true);
+  assert.equal((await get(old.file.url)).status, 404);
+  assert.equal((await get(old.file.url, admin)).status, 200);
+
+  // 後片付け(ゴミ箱の完全削除は、参照が無くなればファイル実体も消す)
+  const trash = await post({ action: 'listTrash', token: adminMember, adminToken: admin });
+  for (const t of (trash.items || []).filter(t => t.recordId === pwId)) await post({ action: 'purgeTrash', token: adminMember, adminToken: admin, id: t.id });
+  for (const f of [up.file, old.file]) await post({ action: 'deleteFile', token: adminMember, adminToken: admin, driveId: f.driveId });
+  assert.equal((await get(up.file.url, admin)).status, 404);
+});
+
+test('ファイル(private): CORS のプリフライトが Authorization と X-File-Private を許可する', async () => {
+  const res = await fetch(BASE + '/files/x', { method: 'OPTIONS', headers: { Origin: 'https://scicomi.github.io', 'Access-Control-Request-Method': 'GET', 'Access-Control-Request-Headers': 'authorization' } });
+  assert.equal(res.status, 204);
+  assert.match(res.headers.get('access-control-allow-headers'), /Authorization/);
+  assert.match(res.headers.get('access-control-allow-headers'), /X-File-Private/);
+});
 
 test('ファイル(生のバイナリ): POST /upload → 公開 URL で同じ中身 → 種類と名前の扱い', async () => {
   const bytes = Buffer.from([0, 1, 2, 250, 251, 252, 253, 254, 255]);

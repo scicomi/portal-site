@@ -11,6 +11,8 @@
 //
 // 復元されるもの: tables.js の全リソース(events / members / experiments / passwords / guides) と event_votes / config / audit_log / gemini_usage / trash
 // 復元されないもの: パスワードのハッシュ・API キー(バックアップに含めない)。復元後に設定画面から入れ直す。
+//                    パスワード一覧(passwords)の Password 列の値と、ゴミ箱の passwords の行の Password(平文を残さないため空で保存している)。
+//                    passwords は今ある行を消さず、無い行だけ足す(足した行の Password は空。各サービスで再発行して入れ直す)。
 //                    R2 のファイル本体(バックアップの対象外。R2 側に残っていればそのまま使える)。
 // 復元後、そのロールのログインは変わらない(パスワードのハッシュは D1 に残るため)。
 
@@ -102,10 +104,15 @@ for (const [table, cols] of Object.entries(columnsOf)) {
   const rows = backup.tables[table];
   if (!Array.isArray(rows)) { console.log(`  ${table}: バックアップに無いためスキップ`); continue; }
   console.log(`  ${table}: ${rows.length} 件`);
-  sql.push(`DELETE FROM ${table};`);
+  // バックアップが一部の列を伏せ字にしているテーブル(passwords の Password)は、今のデータを消さない。
+  // 今ある行はそのまま残し、無い行だけ(伏せ字の列は空で)足す。今のパスワードを空で上書きしないため
+  const redactedCols = (backup.redacted && backup.redacted[table]) || [];
+  if (redactedCols.length) console.log(`    (${redactedCols.join('・')} はバックアップに含まれていないため、今ある行は消さず、無い行だけ足します)`);
+  else sql.push(`DELETE FROM ${table};`);
   let split = 0;
   for (const r of rows) {
-    const stmts = rowStatements(table, cols, r);
+    let stmts = rowStatements(table, cols, r);
+    if (redactedCols.length) stmts = stmts.map(s => s.replace(/^INSERT INTO /, 'INSERT OR IGNORE INTO '));
     if (stmts.length > 1) split++;
     sql.push(...stmts);
   }

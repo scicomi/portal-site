@@ -17,6 +17,44 @@ const expandedPw = new Set();
 const PW_CATS = (typeof CONFIG !== 'undefined' && CONFIG.PASSWORD_CATEGORIES) || {};
 const LOGIN_TYPES = (typeof CONFIG !== 'undefined' && CONFIG.LOGIN_TYPES) || { normal: { label: 'ID / パスワード', social: false } };
 
+// 写真(QR コード・スクリーンショットなど)は、サーバーが管理者だけに見せる(Authorization ヘッダーが要る)。
+// <img src> や <a href> は認証ヘッダーを付けられないので、fetch で取って blob: URL にして表示する。
+// 自分の API(R2)のファイルだけ対象。旧 Google Drive の URL などはそのまま使う。
+const pwBlobUrls = new Map();   // 元の URL → blob: URL を得る Promise(同じ写真を何度も取り直さない)
+function isOwnFileUrl(url) {
+    try { return new URL(url).origin === new URL(API_URL).origin && new URL(url).pathname.startsWith('/files/'); }
+    catch (_) { return false; }
+}
+function pwResolvePhotoUrl(url) {
+    if (!isOwnFileUrl(url)) return Promise.resolve(url);
+    if (!pwBlobUrls.has(url)) {
+        const p = api.fetchPrivateFileUrl(url);
+        p.catch(() => pwBlobUrls.delete(url));   // 失敗は覚えない(次に開いたときに取り直す)
+        pwBlobUrls.set(url, p);
+    }
+    return pwBlobUrls.get(url);
+}
+// 一覧の <img data-private-src> に、取得した写真を入れる
+function hydratePwPhotos() {
+    document.querySelectorAll('#pw-list img[data-private-src]').forEach(img => {
+        const url = img.getAttribute('data-private-src');
+        img.removeAttribute('data-private-src');
+        pwResolvePhotoUrl(url).then(src => { img.src = src; }).catch(() => { img.alt = '写真を読み込めませんでした'; });
+    });
+}
+// 写真を新しいタブで開く。ポップアップを止められないよう、先にタブを開いてから取得する
+async function openPwPhoto(url) {
+    const w = window.open('', '_blank');
+    try {
+        const src = await pwResolvePhotoUrl(url);
+        if (w) { w.opener = null; w.location.href = src; }
+        else window.open(src, '_blank');
+    } catch (_) {
+        if (w) w.close();
+        toast('写真を開けませんでした', 'error');
+    }
+}
+
 function isSocialLogin(loginType) {
     const t = LOGIN_TYPES[loginType || 'normal'];
     return t ? !!t.social : false;
@@ -113,6 +151,7 @@ registerActions({
     'pw-cat-filter': el => setPwCatFilter(el.dataset.cat || ''),
     'pw-toggle-card': el => togglePwCard(el.dataset.id),
     'pw-open-url': el => { const u = safeHttpUrl(el.dataset.url); if (u) window.open(u, '_blank', 'noopener'); },
+    'pw-open-photo': el => openPwPhoto(el.dataset.url),
     'pw-copy': el => copyPwField(el.dataset.id, el.dataset.field, el),
     'pw-toggle-secret': el => toggleSecret(el.dataset.id, el),
     'pw-edit': el => editPwEntry(el.dataset.id),
@@ -256,9 +295,9 @@ function renderPasswords() {
                 ${p.Note ? `<div class="pw-row pw-row-note"><span class="pw-row-label">メモ</span><span class="pw-row-value pw-note-body">${noteToHtml(p.Note)}</span></div>` : ''}
                 ${photoSrc ? `<div class="pw-row pw-row-photo">
                     <span class="pw-row-label">写真</span>
-                    ${safeHttpUrl(photo.url) ? `<a href="${escapeAttr(safeHttpUrl(photo.url))}" target="_blank" rel="noopener" title="${escapeAttr(photo.name || '')}">` : '<span>'}
-                        <img class="pw-photo-thumb" src="${escapeAttr(photoSrc)}" alt="${escapeAttr(photo.name || '')}" loading="lazy" referrerpolicy="no-referrer">
-                    ${safeHttpUrl(photo.url) ? '</a>' : '</span>'}
+                    ${safeHttpUrl(photo.url) ? `<button type="button" style="background:none;border:0;padding:0;cursor:pointer;" data-action="pw-open-photo" data-url="${escapeAttr(safeHttpUrl(photo.url))}" title="${escapeAttr(photo.name || '')}">` : '<span>'}
+                        <img class="pw-photo-thumb" data-private-src="${escapeAttr(photoSrc)}" alt="${escapeAttr(photo.name || '')}" referrerpolicy="no-referrer">
+                    ${safeHttpUrl(photo.url) ? '</button>' : '</span>'}
                 </div>` : ''}
                 <div class="pw-card-actions">
                     <button class="tbl-btn" data-action="pw-edit" data-id="${escapeAttr(p.ID)}">編集</button>
@@ -267,6 +306,7 @@ function renderPasswords() {
             </div>
         </div>`;
     }).join('');
+    hydratePwPhotos();
 }
 
 function togglePwCard(id) {
@@ -367,7 +407,9 @@ function renderPwPhotoPreview() {
     wrap.classList.toggle('hidden', !has);
     if (has) {
         const p = pwEditingPhotos[0];
-        img.src = safeHttpUrl(fileImageUrl(p, 400));   // http(s) 以外は表示しない（一覧側と同じ）
+        const src = safeHttpUrl(fileImageUrl(p, 400));   // http(s) 以外は表示しない（一覧側と同じ）
+        img.removeAttribute('src');
+        if (src) pwResolvePhotoUrl(src).then(u => { if (pwEditingPhotos[0] === p) img.src = u; }).catch(() => { img.alt = '写真を読み込めませんでした'; });
     }
     btn.classList.toggle('hidden', has);
 }
@@ -380,7 +422,7 @@ async function handlePwPhotoSelect(input) {
     toast('アップロード中: ' + file.name, 'info', 2000);
     const session = pwModalSession;
     try {
-        const result = await api.uploadFile(file);
+        const result = await api.uploadFile(file, { private: true });   // 管理者だけが見られるファイルとして保存する
         if (session !== pwModalSession || document.getElementById('pw-modal-edit').classList.contains('hidden')) {
             // アップロード中にモーダルが閉じられた（または開き直された）。結果は捨て、実体も消す
             deleteStoredFiles([result.driveId]);
